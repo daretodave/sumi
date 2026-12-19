@@ -77,7 +77,10 @@ jobs:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
       - run: npx napi create-npm-dirs
       - run: npx napi artifacts
+      # napi publishes the platform packages itself, so it needs the real token (setup-node only exports a dummy placeholder)
       - run: npx napi prepublish -t npm --no-gh-release
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
       - run: npm publish --access public --provenance
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
