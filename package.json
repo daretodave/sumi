@@ -1,7 +1,7 @@
 {
-  "name": "@daretodave/sumi",
+  "name": "@davidkit/sumi",
   "version": "0.1.0",
-  "description": "Native HTML+CSS subset to PNG renderer (Rust + napi-rs). Satori + resvg replacement.",
+  "description": "Native HTML+CSS to PNG for Node (Rust + napi-rs). ~11 ms per OG card, ~14x faster than Satori+resvg. No browser, no WASM.",
   "main": "index.js",
   "types": "index.d.ts",
   "license": "MIT",
@@ -11,15 +11,14 @@
   },
   "files": [
     "index.js",
-    "index.d.ts",
-    "*.node"
+    "index.d.ts"
   ],
   "napi": {
     "binaryName": "sumi",
+    "packageName": "@davidkit/sumi",
     "targets": [
       "x86_64-pc-windows-msvc",
       "x86_64-unknown-linux-gnu",
-      "x86_64-unknown-linux-musl",
       "aarch64-apple-darwin",
       "x86_64-apple-darwin"
     ]
@@ -30,11 +29,43 @@
     "test": "node --test test/*.test.mjs",
     "test:rust": "cargo test --no-default-features --features bundled-font",
     "compare": "node scripts/compare.mjs",
-    "bench": "node scripts/bench.mjs"
+    "bench": "node scripts/bench.mjs",
+    "artifacts": "napi artifacts",
+    "prepublishOnly": "napi prepublish -t npm",
+    "version": "napi version"
   },
   "devDependencies": {
     "@napi-rs/cli": "^3.12.0",
     "pixelmatch": "^8.0.0",
     "pngjs": "^7.0.0"
+  },
+  "keywords": [
+    "html-to-image",
+    "html-to-png",
+    "css-to-image",
+    "og-image",
+    "open-graph",
+    "social-card",
+    "satori",
+    "satori-alternative",
+    "napi-rs",
+    "rust",
+    "taffy",
+    "tiny-skia",
+    "cosmic-text",
+    "native",
+    "image-generation",
+    "no-browser"
+  ],
+  "homepage": "https://github.com/daretodave/sumi#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/daretodave/sumi.git"
+  },
+  "bugs": {
+    "url": "https://github.com/daretodave/sumi/issues"
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }

@@ -1,3 +1,33 @@
+<p align="center"><img src="assets/banner.svg" alt="Sumi: HTML & CSS to PNG, natively" width="100%"></p>
+
+<p align="center">
+  <a href="https://www.npmjs.com/package/@davidkit/sumi"><img alt="npm" src="https://img.shields.io/npm/v/@davidkit/sumi?logo=npm&color=cb3837"></a>
+  <a href="https://github.com/daretodave/sumi/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/daretodave/sumi/ci.yml?branch=main&logo=github&label=CI"></a>
+  <a href="LICENSE"><img alt="MIT" src="https://img.shields.io/badge/license-MIT-e8452c"></a>
+  <img alt="Rust" src="https://img.shields.io/badge/rust-native-dea584?logo=rust&logoColor=white">
+  <img alt="napi-rs" src="https://img.shields.io/badge/napi--rs-3-14151a">
+  <img alt="Node" src="https://img.shields.io/badge/node-%E2%89%A518-339933?logo=nodedotjs&logoColor=white">
+</p>
+<p align="center">
+  <img alt="warm render" src="https://img.shields.io/badge/render-11%20ms%20per%20OG%20card-34d399">
+  <img alt="vs satori" src="https://img.shields.io/badge/vs%20Satori%2Bresvg-14%C3%97%20faster-7c3aed">
+  <img alt="cold start" src="https://img.shields.io/badge/cold%20start-15%20ms-ff7a59">
+  <img alt="memory" src="https://img.shields.io/badge/memory-76%20MB%20(5%C3%97%20less)-0ea5e9">
+</p>
+
+<p align="center"><b>HTML + CSS in, PNG out, in one native call.</b> No browser, no WASM, no SVG detour.</p>
+
+> **Measured, not marketed.** 1200×630 OG card, Windows 11 x64, Node 24, release build, 50 warm iterations (`node scripts/bench.mjs`):
+>
+> | | Satori + resvg | **Sumi** | |
+> |---|---|---|---|
+> | warm median | 155.9 ms | **10.9 ms** | **14× faster** |
+> | warm p95 | 234.8 ms | **11.5 ms** | |
+> | cold (import + first render) | 421 ms | **15 ms** | **28× faster** |
+> | RSS after run | 385 MB | **76 MB** | **5× less** |
+>
+> Satori's numbers swing between runs on this machine (153–204 ms warm median across runs); Sumi's stay at 11–12 ms. One machine, so treat the ratios as indicative and run the benchmark yourself.
+
 # Sumi
 
 **HTML + CSS subset straight to PNG, in one native call.** A Rust + napi-rs Node module meant as a faster,
@@ -16,9 +46,23 @@ parse -> cascade -> Taffy flexbox layout -> cosmic-text shaping -> tiny-skia pai
 function. On the OG-card workload this is roughly 15x faster warm and 25-30x faster cold with ~5x less memory
 (numbers below).
 
-## Install / build
+## Install
 
-Requires Node >= 18 and a Rust toolchain (MSVC build tools on Windows). Not published; build from source:
+```bash
+npm i @davidkit/sumi
+```
+
+```js
+import { render } from '@davidkit/sumi'
+import { writeFileSync } from 'node:fs'
+writeFileSync('card.png', await render('<h1 style="color:tomato">Hello</h1>', { width: 1200, height: 630 }))
+```
+
+Prebuilt binaries ship for Windows x64, Linux x64 (glibc), macOS arm64 and macOS x64 (more targets are on the roadmap). Anywhere else, or to hack on it, build from source.
+
+## Build from source
+
+Requires Node >= 18 and a Rust toolchain (MSVC build tools on Windows):
 
 ```bash
 npm install
