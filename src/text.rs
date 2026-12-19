@@ -1,0 +1,305 @@
+//! Font management, shaping and line layout (cosmic-text), plus glyph outlines as tiny-skia paths.
+
+use crate::css::Rgba;
+use crate::shadow::Shadow;
+use crate::style::{TextAlign, TextDeco};
+use cosmic_text::{
+    Align, Attrs, Buffer, CacheKey, CacheKeyFlags, Command, Ellipsize, EllipsizeHeightLimit, Family, FontSystem, LayoutGlyph,
+    Metrics, Shaping, Style as FontStyle, SwashCache, Weight, Wrap, fontdb,
+};
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::sync::Arc;
+
+/// A user supplied font face.
+#[derive(Clone)]
+pub struct FontInput {
+    pub name: String,
+    pub data: Arc<Vec<u8>>,
+    pub weight: u16,
+    pub italic: bool,
+}
+
+#[cfg(feature = "bundled-font")]
+const BUNDLED: [&[u8]; 4] = [
+    include_bytes!("../fonts/Inter_400Regular.ttf"),
+    include_bytes!("../fonts/Inter_400Regular_Italic.ttf"),
+    include_bytes!("../fonts/Inter_700Bold.ttf"),
+    include_bytes!("../fonts/Inter_700Bold_Italic.ttf"),
+];
+
+pub struct TextEngine {
+    pub fs: FontSystem,
+    swash: SwashCache,
+    /// lowercase family name -> canonical name
+    families: HashMap<String, String>,
+    pub default_family: String,
+    ratios: HashMap<fontdb::ID, f32>,
+    paths: HashMap<(fontdb::ID, u16, u32, u16), Option<Rc<tiny_skia::Path>>>,
+}
+
+impl TextEngine {
+    pub fn new(user_fonts: &[FontInput]) -> TextEngine {
+        let mut db = fontdb::Database::new();
+        #[cfg(feature = "bundled-font")]
+        for bytes in BUNDLED {
+            db.load_font_source(fontdb::Source::Binary(Arc::new(bytes)));
+        }
+        for f in user_fonts {
+            let ids = db.load_font_source(fontdb::Source::Binary(f.data.clone()));
+            for id in ids {
+                if let Some(mut info) = db.face(id).cloned() {
+                    db.remove_face(id);
+                    info.families = vec![(f.name.clone(), fontdb::Language::English_UnitedStates)];
+                    info.weight = Weight(f.weight);
+                    info.style = if f.italic { FontStyle::Italic } else { FontStyle::Normal };
+                    db.push_face_info(info);
+                }
+            }
+        }
+        let mut families = HashMap::new();
+        for face in db.faces() {
+            if let Some((name, _)) = face.families.first() {
+                families.entry(name.to_lowercase()).or_insert_with(|| name.clone());
+            }
+        }
+        let default_family = if families.contains_key("inter") {
+            "Inter".to_string()
+        } else {
+            user_fonts.first().map(|f| f.name.clone()).unwrap_or_else(|| "Inter".to_string())
+        };
+        db.set_sans_serif_family(default_family.clone());
+        db.set_serif_family(default_family.clone());
+        db.set_monospace_family(default_family.clone());
+        db.set_cursive_family(default_family.clone());
+        db.set_fantasy_family(default_family.clone());
+        let fs = FontSystem::new_with_locale_and_db("en-US".to_string(), db);
+        TextEngine { fs, swash: SwashCache::new(), families, default_family, ratios: HashMap::new(), paths: HashMap::new() }
+    }
+
+    /// First family of the list that exists, else the default family.
+    pub fn resolve_family(&self, list: &[String]) -> String {
+        for f in list {
+            if let Some(c) = self.families.get(&f.to_lowercase()) {
+                return c.clone();
+            }
+        }
+        self.default_family.clone()
+    }
+
+    /// The font's natural line-height ratio ((ascent + descent + line gap) / em).
+    pub fn natural_ratio(&mut self, family: &str, weight: u16, italic: bool) -> f32 {
+        let q = fontdb::Query {
+            families: &[Family::Name(family)],
+            weight: Weight(weight),
+            style: if italic { FontStyle::Italic } else { FontStyle::Normal },
+            ..Default::default()
+        };
+        let Some(id) = self.fs.db().query(&q) else { return 1.2 };
+        if let Some(r) = self.ratios.get(&id) {
+            return *r;
+        }
+        let ratio = self
+            .fs
+            .get_font(id, Weight(weight))
+            .map(|f| {
+                let m = f.as_swash().metrics(&[]);
+                let upm = m.units_per_em as f32;
+                if upm > 0.0 { (m.ascent + m.descent + m.leading) / upm } else { 1.2 }
+            })
+            .unwrap_or(1.2);
+        self.ratios.insert(id, ratio);
+        ratio
+    }
+
+    /// Outline of a glyph in glyph space (y down, origin at the baseline), cached.
+    pub fn glyph_path(&mut self, g: &LayoutGlyph) -> Option<Rc<tiny_skia::Path>> {
+        let key = (g.font_id, g.glyph_id, g.font_size.to_bits(), g.font_weight.0);
+        if let Some(p) = self.paths.get(&key) {
+            return p.clone();
+        }
+        let (ck, _, _) = CacheKey::new(g.font_id, g.glyph_id, g.font_size, (0.0, 0.0), g.font_weight, CacheKeyFlags::DISABLE_HINTING);
+        let path = self.swash.get_outline_commands(&mut self.fs, ck).and_then(|cmds| {
+            let mut pb = tiny_skia::PathBuilder::new();
+            for c in cmds {
+                match *c {
+                    Command::MoveTo(p) => pb.move_to(p.x, -p.y),
+                    Command::LineTo(p) => pb.line_to(p.x, -p.y),
+                    Command::QuadTo(c1, p) => pb.quad_to(c1.x, -c1.y, p.x, -p.y),
+                    Command::CurveTo(c1, c2, p) => pb.cubic_to(c1.x, -c1.y, c2.x, -c2.y, p.x, -p.y),
+                    Command::Close => pb.close(),
+                }
+            }
+            pb.finish().map(Rc::new)
+        });
+        self.paths.insert(key, path.clone());
+        path
+    }
+}
+
+thread_local! {
+    static ENGINES: RefCell<HashMap<u64, TextEngine>> = RefCell::new(HashMap::new());
+}
+
+fn fonts_key(fonts: &[FontInput]) -> u64 {
+    // FNV-1a over names, weights and a sample of the data.
+    let mut h: u64 = 0xcbf29ce484222325;
+    let mut mix = |b: u8| {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x100000001b3);
+    };
+    for f in fonts {
+        f.name.bytes().for_each(&mut mix);
+        mix((f.weight & 0xff) as u8);
+        mix((f.weight >> 8) as u8);
+        mix(f.italic as u8);
+        f.data.len().to_le_bytes().into_iter().for_each(&mut mix);
+        let step = (f.data.len() / 4096).max(1);
+        f.data.iter().step_by(step).for_each(|b| mix(*b));
+    }
+    h
+}
+
+/// Runs `f` with a per-thread, cached text engine for this font set.
+pub fn with_engine<R>(fonts: &[FontInput], f: impl FnOnce(&mut TextEngine) -> R) -> R {
+    let key = fonts_key(fonts);
+    ENGINES.with(|cell| {
+        let mut map = cell.borrow_mut();
+        if map.len() > 4 && !map.contains_key(&key) {
+            map.clear();
+        }
+        let eng = map.entry(key).or_insert_with(|| TextEngine::new(fonts));
+        f(eng)
+    })
+}
+
+// ---------------------------------------------------------------------------------------------
+// Text blocks
+// ---------------------------------------------------------------------------------------------
+
+#[derive(Clone, Debug)]
+pub struct RunStyle {
+    pub color: Rgba,
+    pub family: String,
+    pub size: f32,
+    pub weight: u16,
+    pub italic: bool,
+    pub letter_spacing: f32,
+    pub line_height: f32,
+    pub deco: TextDeco,
+    pub bg: Option<Rgba>,
+    pub shadows: Rc<Vec<Shadow>>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Run {
+    pub text: String,
+    pub style: RunStyle,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WrapMode {
+    None,
+    Word,
+    WordOrGlyph,
+    Glyph,
+}
+
+pub struct TextBlock {
+    pub runs: Vec<Run>,
+    pub align: TextAlign,
+    pub wrap: WrapMode,
+    pub clamp: Option<usize>,
+    pub ellipsis: bool,
+    pub base_size: f32,
+    pub base_line_height: f32,
+    buffer: Option<Buffer>,
+}
+
+impl TextBlock {
+    pub fn new(runs: Vec<Run>, align: TextAlign, wrap: WrapMode, clamp: Option<usize>, ellipsis: bool, base_size: f32, base_line_height: f32) -> Self {
+        TextBlock { runs, align, wrap, clamp, ellipsis, base_size, base_line_height, buffer: None }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.runs.iter().all(|r| r.text.is_empty())
+    }
+
+    fn build(&mut self) {
+        let mut buf = Buffer::new_empty(Metrics::new(self.base_size.max(1.0), self.base_line_height.max(1.0)));
+        buf.set_wrap(match self.wrap {
+            WrapMode::None => Wrap::None,
+            WrapMode::Word => Wrap::Word,
+            WrapMode::WordOrGlyph => Wrap::WordOrGlyph,
+            WrapMode::Glyph => Wrap::Glyph,
+        });
+        let ell = match (self.clamp, self.ellipsis) {
+            (Some(n), _) => Ellipsize::End(EllipsizeHeightLimit::Lines(n)),
+            (None, true) => Ellipsize::End(EllipsizeHeightLimit::Lines(1)),
+            _ => Ellipsize::None,
+        };
+        buf.set_ellipsize(ell);
+        let align = match self.align {
+            TextAlign::Left => None,
+            TextAlign::Right => Some(Align::Right),
+            TextAlign::Center => Some(Align::Center),
+            TextAlign::Justify => Some(Align::Justified),
+        };
+        let default = Attrs::new();
+        let spans: Vec<(&str, Attrs)> = self
+            .runs
+            .iter()
+            .enumerate()
+            .map(|(i, r)| {
+                let s = &r.style;
+                let mut a = Attrs::new()
+                    .family(Family::Name(&s.family))
+                    .weight(Weight(s.weight))
+                    .style(if s.italic { FontStyle::Italic } else { FontStyle::Normal })
+                    .metadata(i)
+                    .cache_key_flags(CacheKeyFlags::DISABLE_HINTING)
+                    .metrics(Metrics::new(s.size.max(1.0), s.line_height.max(1.0)));
+                if s.letter_spacing != 0.0 {
+                    a = a.letter_spacing(s.letter_spacing / s.size.max(1.0));
+                }
+                (r.text.as_str(), a)
+            })
+            .collect();
+        buf.set_rich_text(spans, &default, Shaping::Advanced, align);
+        self.buffer = Some(buf);
+    }
+
+    /// Lays the text out at `width` (None = unconstrained) and returns (max line width, total height).
+    pub fn layout(&mut self, eng: &mut TextEngine, width: Option<f32>) -> (f32, f32) {
+        if self.buffer.is_none() {
+            self.build();
+        }
+        let buf = self.buffer.as_mut().unwrap();
+        buf.set_size(width, None);
+        buf.shape_until_scroll(&mut eng.fs, false);
+        let mut w = 0.0f32;
+        let mut h = 0.0f32;
+        for run in buf.layout_runs() {
+            w = w.max(run.line_w);
+            h = h.max(run.line_top + run.line_height);
+        }
+        (w, h)
+    }
+
+    /// Visits laid-out lines (after `layout`). Returns false when nothing is laid out.
+    pub fn lines(&self) -> Vec<LineInfo<'_>> {
+        let Some(buf) = self.buffer.as_ref() else { return vec![] };
+        buf.layout_runs()
+            .map(|r| LineInfo { glyphs: r.glyphs, baseline: r.line_y, top: r.line_top, height: r.line_height, width: r.line_w })
+            .collect()
+    }
+}
+
+pub struct LineInfo<'a> {
+    pub glyphs: &'a [LayoutGlyph],
+    pub baseline: f32,
+    pub top: f32,
+    pub height: f32,
+    pub width: f32,
+}

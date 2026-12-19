@@ -1,0 +1,40 @@
+{
+  "name": "@daretodave/sumi",
+  "version": "0.1.0",
+  "description": "Native HTML+CSS subset to PNG renderer (Rust + napi-rs). Satori + resvg replacement.",
+  "main": "index.js",
+  "types": "index.d.ts",
+  "license": "MIT",
+  "private": false,
+  "engines": {
+    "node": ">=18"
+  },
+  "files": [
+    "index.js",
+    "index.d.ts",
+    "*.node"
+  ],
+  "napi": {
+    "binaryName": "sumi",
+    "targets": [
+      "x86_64-pc-windows-msvc",
+      "x86_64-unknown-linux-gnu",
+      "x86_64-unknown-linux-musl",
+      "aarch64-apple-darwin",
+      "x86_64-apple-darwin"
+    ]
+  },
+  "scripts": {
+    "build": "napi build --platform --release",
+    "build:debug": "napi build --platform",
+    "test": "node --test test/",
+    "test:rust": "cargo test --no-default-features --features bundled-font",
+    "compare": "node scripts/compare.mjs",
+    "bench": "node scripts/bench.mjs"
+  },
+  "devDependencies": {
+    "@napi-rs/cli": "^3.12.0",
+    "pixelmatch": "^8.0.0",
+    "pngjs": "^7.0.0"
+  }
+}
