@@ -253,19 +253,24 @@ pub fn layout_json(html_src: &str, opts: &Options) -> serde_json::Value {
 /// Fast PNG encoding: fast deflate + `Sub` filter; fully opaque images are stored as RGB.
 fn encode_png(pm: tiny_skia::Pixmap) -> Result<Vec<u8>, png::EncodingError> {
     let (w, h) = (pm.width(), pm.height());
-    let rgba = pm.take_demultiplied();
-    let opaque = rgba.chunks_exact(4).all(|p| p[3] == 255);
-    let mut out = Vec::with_capacity(rgba.len() / 4);
+    // A fully opaque pixel has identical premultiplied and straight colour, so the common case (an OG card with a
+    // background) skips the un-premultiply pass and copies RGB straight out of the pixmap.
+    let opaque = pm.data().chunks_exact(4).all(|p| p[3] == 255);
+    let mut out = Vec::with_capacity(w as usize * h as usize / 4);
     let mut enc = png::Encoder::new(&mut out, w, h);
     enc.set_depth(png::BitDepth::Eight);
     enc.set_compression(png::Compression::Fast);
     enc.set_filter(png::Filter::Sub);
     if opaque {
         enc.set_color(png::ColorType::Rgb);
-        let rgb: Vec<u8> = rgba.chunks_exact(4).flat_map(|p| [p[0], p[1], p[2]]).collect();
+        let mut rgb = vec![0u8; w as usize * h as usize * 3];
+        for (d, p) in rgb.chunks_exact_mut(3).zip(pm.data().chunks_exact(4)) {
+            d.copy_from_slice(&p[..3]);
+        }
         enc.write_header()?.write_image_data(&rgb)?;
     } else {
         enc.set_color(png::ColorType::Rgba);
+        let rgba = pm.take_demultiplied();
         enc.write_header()?.write_image_data(&rgba)?;
     }
     Ok(out)

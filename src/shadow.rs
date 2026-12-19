@@ -67,21 +67,59 @@ fn box_sizes(sigma: f32) -> [usize; 3] {
     out
 }
 
-fn box_blur_line(src: &[u8], dst: &mut [u8], stride: usize, count: usize, radius: usize) {
-    // Sliding window over `count` samples spaced by `stride`; samples outside are zero.
+/// Division by the window size as multiply + shift (exact for every accumulator value up to 255 * win).
+#[inline(always)]
+fn recip(win: u32) -> (u32, u32) {
+    // 2^24 / win, rounded; acc <= 255 * win keeps acc * inv below 2^32.
+    ((((1u64 << 24) + (win as u64) / 2) / win as u64) as u32, 1 << 23)
+}
+
+/// One horizontal box-blur pass over a row: sliding window, samples outside the row are zero.
+fn box_blur_row(src: &[u8], dst: &mut [u8], radius: usize) {
+    let count = src.len();
     let win = (2 * radius + 1) as u32;
+    let (inv, rnd) = recip(win);
     let mut acc: u32 = 0;
-    for i in 0..=radius.min(count.saturating_sub(1)) {
-        acc += src[i * stride] as u32;
+    for &v in src.iter().take(radius + 1) {
+        acc += v as u32;
     }
     for i in 0..count {
-        dst[i * stride] = ((acc + win / 2) / win) as u8;
-        let add = i + radius + 1;
-        if add < count {
-            acc += src[add * stride] as u32;
+        dst[i] = ((acc * inv + rnd) >> 24) as u8;
+        if i + radius + 1 < count {
+            acc += src[i + radius + 1] as u32;
         }
         if i >= radius {
-            acc -= src[(i - radius) * stride] as u32;
+            acc -= src[i - radius] as u32;
+        }
+    }
+}
+
+/// One vertical box-blur pass. Instead of walking columns with a large stride (a cache miss per sample) it
+/// slides the window down the image keeping one running sum per column, so memory is read row by row.
+fn box_blur_cols(src: &[u8], dst: &mut [u8], w: usize, h: usize, radius: usize, acc: &mut Vec<u32>) {
+    let win = (2 * radius + 1) as u32;
+    let (inv, rnd) = recip(win);
+    acc.clear();
+    acc.resize(w, 0);
+    for y in 0..=radius.min(h.saturating_sub(1)) {
+        for (a, &v) in acc.iter_mut().zip(&src[y * w..(y + 1) * w]) {
+            *a += v as u32;
+        }
+    }
+    for y in 0..h {
+        for (d, &a) in dst[y * w..(y + 1) * w].iter_mut().zip(acc.iter()) {
+            *d = ((a * inv + rnd) >> 24) as u8;
+        }
+        let add = y + radius + 1;
+        if add < h {
+            for (a, &v) in acc.iter_mut().zip(&src[add * w..(add + 1) * w]) {
+                *a += v as u32;
+            }
+        }
+        if y >= radius {
+            for (a, &v) in acc.iter_mut().zip(&src[(y - radius) * w..(y - radius + 1) * w]) {
+                *a -= v as u32;
+            }
         }
     }
 }
@@ -92,17 +130,16 @@ pub fn blur_alpha(buf: &mut [u8], w: usize, h: usize, sigma: f32) {
         return;
     }
     let mut tmp = vec![0u8; buf.len()];
+    let mut acc: Vec<u32> = Vec::new();
     for size in box_sizes(sigma) {
         let r = (size - 1) / 2;
         if r == 0 {
             continue;
         }
         for y in 0..h {
-            box_blur_line(&buf[y * w..(y + 1) * w], &mut tmp[y * w..(y + 1) * w], 1, w, r);
+            box_blur_row(&buf[y * w..(y + 1) * w], &mut tmp[y * w..(y + 1) * w], r);
         }
-        for x in 0..w {
-            box_blur_line(&tmp[x..], &mut buf[x..], w, h, r);
-        }
+        box_blur_cols(&tmp, buf, w, h, r, &mut acc);
     }
 }
 
@@ -112,19 +149,83 @@ pub fn blur_tint(src: &Pixmap, sigma: f32, color: Rgba) -> Pixmap {
     let mut alpha: Vec<u8> = src.data().chunks_exact(4).map(|p| p[3]).collect();
     blur_alpha(&mut alpha, w, h, sigma);
     let mut out = Pixmap::new(w as u32, h as u32).expect("non-empty pixmap");
+    // The tint colour is constant, so premultiplied RGBA for every possible alpha is a 256-entry table.
     let (cr, cg, cb) = (color.r, color.g, color.b);
-    for (px, &a) in out.data_mut().chunks_exact_mut(4).zip(alpha.iter()) {
+    let mut lut = [[0u8; 4]; 256];
+    for (a, e) in lut.iter_mut().enumerate() {
         let af = a as f32 / 255.0 * color.a;
-        px[0] = (cr * af * 255.0 + 0.5) as u8;
-        px[1] = (cg * af * 255.0 + 0.5) as u8;
-        px[2] = (cb * af * 255.0 + 0.5) as u8;
-        px[3] = (af * 255.0 + 0.5) as u8;
+        *e = [(cr * af * 255.0 + 0.5) as u8, (cg * af * 255.0 + 0.5) as u8, (cb * af * 255.0 + 0.5) as u8, (af * 255.0 + 0.5) as u8];
+    }
+    for (px, &a) in out.data_mut().chunks_exact_mut(4).zip(alpha.iter()) {
+        px.copy_from_slice(&lut[a as usize]);
     }
     out
 }
 
 #[cfg(test)]
 mod tests {
+    /// The straightforward divide-based, column-strided blur the optimized one replaced.
+    fn reference_blur(buf: &mut [u8], w: usize, h: usize, sigma: f32) {
+        fn line(src: &[u8], dst: &mut [u8], stride: usize, count: usize, radius: usize) {
+            let win = (2 * radius + 1) as u32;
+            let mut acc: u32 = 0;
+            for i in 0..=radius.min(count.saturating_sub(1)) {
+                acc += src[i * stride] as u32;
+            }
+            for i in 0..count {
+                dst[i * stride] = ((acc + win / 2) / win) as u8;
+                let add = i + radius + 1;
+                if add < count {
+                    acc += src[add * stride] as u32;
+                }
+                if i >= radius {
+                    acc -= src[(i - radius) * stride] as u32;
+                }
+            }
+        }
+        let mut tmp = vec![0u8; buf.len()];
+        for size in box_sizes(sigma) {
+            let r = (size - 1) / 2;
+            if r == 0 {
+                continue;
+            }
+            for y in 0..h {
+                line(&buf[y * w..(y + 1) * w], &mut tmp[y * w..(y + 1) * w], 1, w, r);
+            }
+            for x in 0..w {
+                line(&tmp[x..], &mut buf[x..], w, h, r);
+            }
+        }
+    }
+
+    #[test]
+    fn fast_blur_is_byte_identical_to_the_reference() {
+        let mut seed = 0x2545_f491_4f6c_dd1du64;
+        let mut next = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed >> 24) as u8
+        };
+        for &(w, h) in &[(1usize, 1usize), (7, 3), (64, 64), (130, 41), (3, 200)] {
+            for &sigma in &[0.5f32, 1.0, 2.7, 6.0, 15.0, 30.0, 64.0] {
+                for pattern in 0..3 {
+                    let src: Vec<u8> = (0..w * h)
+                        .map(|_| match pattern {
+                            0 => next(),
+                            1 => 255,
+                            _ => if next() < 90 { 255 } else { 0 },
+                        })
+                        .collect();
+                    let (mut a, mut b) = (src.clone(), src.clone());
+                    blur_alpha(&mut a, w, h, sigma);
+                    reference_blur(&mut b, w, h, sigma);
+                    assert_eq!(a, b, "{w}x{h} sigma {sigma} pattern {pattern}");
+                }
+            }
+        }
+    }
+
     use super::*;
 
     fn ctx() -> LenCtx {
