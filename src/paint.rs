@@ -646,10 +646,12 @@ fn paint_image(d: &Decoded, s: &Style, target: &mut Pixmap, ts: Transform, clip:
     let dev_h = (dh * scale).ceil().max(1.0) as u32;
     let Some(pm) = d.to_pixmap(Some((dev_w, dev_h))) else { return };
     let t = ts.pre_translate(dx, dy).pre_scale(dw / pm.width() as f32, dh / pm.height() as f32);
-    let quality = if dw > iw || dh > ih { FilterQuality::Bicubic } else { FilterQuality::Bilinear };
+    let quality = FilterQuality::Bilinear;
     let paint = Paint { shader: Pattern::new(pm.as_ref(), SpreadMode::Pad, quality, 1.0, t), anti_alias: true, ..Paint::default() };
-    // Visible part: the content box.
-    if let Some(p) = rect_path(cx, cy, cw, ch) {
+    // Visible part: destination rect clipped to the content box.
+    let (x0, y0) = (dx.max(cx), dy.max(cy));
+    let (x1, y1) = ((dx + dw).min(cx + cw), (dy + dh).min(cy + ch));
+    if let Some(p) = rect_path(x0, y0, x1 - x0, y1 - y0) {
         target.fill_path(&p, &paint, FillRule::Winding, ts, clip);
     }
 }
@@ -672,7 +674,7 @@ fn paint_text(block: &mut TextBlock, eng: &mut TextEngine, target: &mut Pixmap, 
 
     // Inline backgrounds.
     for line in &lines {
-        for (meta, x0, x1) in segments(line.glyphs) {
+        for (meta, x0, x1) in segments(line.glyphs, line.x_shift) {
             let Some(run) = runs.get(meta) else { continue };
             if let Some(bg) = run.style.bg {
                 let sz = run.style.size;
@@ -703,17 +705,18 @@ fn paint_text(block: &mut TextBlock, eng: &mut TextEngine, target: &mut Pixmap, 
 
     // Decorations.
     for line in &lines {
-        for (meta, x0, x1) in segments(line.glyphs) {
+        for (meta, x0, x1) in segments(line.glyphs, line.x_shift) {
             let Some(run) = runs.get(meta) else { continue };
             let sz = run.style.size;
-            let thick = (sz / 14.0).max(1.0);
+            let (uo, so, st) = eng.deco_metrics(&run.style.family, run.style.weight, run.style.italic);
+            let thick = (st * sz).max(1.0);
             if run.style.deco.underline {
-                if let Some(p) = rect_path(x0, line.baseline + sz * 0.12, x1 - x0, thick) {
+                if let Some(p) = rect_path(x0, line.baseline - uo * sz - thick / 2.0, x1 - x0, thick) {
                     target.fill_path(&p, &solid(run.style.color), FillRule::Winding, ts, clip);
                 }
             }
             if run.style.deco.line_through {
-                if let Some(p) = rect_path(x0, line.baseline - sz * 0.3, x1 - x0, thick) {
+                if let Some(p) = rect_path(x0, line.baseline - so * sz - thick / 2.0, x1 - x0, thick) {
                     target.fill_path(&p, &solid(run.style.color), FillRule::Winding, ts, clip);
                 }
             }
@@ -722,15 +725,15 @@ fn paint_text(block: &mut TextBlock, eng: &mut TextEngine, target: &mut Pixmap, 
 }
 
 /// Consecutive glyph groups sharing a run: (run index, x0, x1).
-fn segments(glyphs: &[cosmic_text::LayoutGlyph]) -> Vec<(usize, f32, f32)> {
+fn segments(glyphs: &[cosmic_text::LayoutGlyph], shift: f32) -> Vec<(usize, f32, f32)> {
     let mut out: Vec<(usize, f32, f32)> = vec![];
     for g in glyphs {
         match out.last_mut() {
             Some(l) if l.0 == g.metadata => {
-                l.1 = l.1.min(g.x);
-                l.2 = l.2.max(g.x + g.w);
+                l.1 = l.1.min(g.x - shift);
+                l.2 = l.2.max(g.x - shift + g.w);
             }
-            _ => out.push((g.metadata, g.x, g.x + g.w)),
+            _ => out.push((g.metadata, g.x - shift, g.x - shift + g.w)),
         }
     }
     out
@@ -741,7 +744,7 @@ fn draw_glyphs(lines: &[crate::text::LineInfo], runs: &[crate::text::Run], eng: 
         for g in line.glyphs {
             let Some(run) = runs.get(g.metadata) else { continue };
             let Some(path) = eng.glyph_path(g) else { continue };
-            let gx = g.x + g.font_size * g.x_offset;
+            let gx = g.x - line.x_shift + g.font_size * g.x_offset;
             let gy = line.baseline + g.y - g.font_size * g.y_offset;
             let paint = solid(force.unwrap_or(run.style.color));
             target.fill_path(&path, &paint, FillRule::Winding, ts.pre_translate(gx, gy), clip);

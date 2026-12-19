@@ -85,7 +85,7 @@ pub fn render_png(html_src: &str, opts: &Options) -> Result<Vec<u8>, String> {
         }
         tree.width = opts.width;
         let pm = paint::render(&mut tree, eng, opts.scale).ok_or_else(|| "failed to allocate canvas".to_string())?;
-        pm.encode_png().map_err(|e| e.to_string())
+        encode_png(pm).map_err(|e| e.to_string())
     })
 }
 
@@ -93,4 +93,25 @@ pub fn render_png(html_src: &str, opts: &Options) -> Result<Vec<u8>, String> {
 pub fn layout_json(html_src: &str, opts: &Options) -> serde_json::Value {
     let opts = opts.normalized();
     text::with_engine(&opts.fonts, |eng| build(html_src, &opts, eng).to_json())
+}
+
+/// Fast PNG encoding: fast deflate + `Sub` filter; fully opaque images are stored as RGB.
+fn encode_png(pm: tiny_skia::Pixmap) -> Result<Vec<u8>, png::EncodingError> {
+    let (w, h) = (pm.width(), pm.height());
+    let rgba = pm.take_demultiplied();
+    let opaque = rgba.chunks_exact(4).all(|p| p[3] == 255);
+    let mut out = Vec::with_capacity(rgba.len() / 4);
+    let mut enc = png::Encoder::new(&mut out, w, h);
+    enc.set_depth(png::BitDepth::Eight);
+    enc.set_compression(png::Compression::Fast);
+    enc.set_filter(png::Filter::Sub);
+    if opaque {
+        enc.set_color(png::ColorType::Rgb);
+        let rgb: Vec<u8> = rgba.chunks_exact(4).flat_map(|p| [p[0], p[1], p[2]]).collect();
+        enc.write_header()?.write_image_data(&rgb)?;
+    } else {
+        enc.set_color(png::ColorType::Rgba);
+        enc.write_header()?.write_image_data(&rgba)?;
+    }
+    Ok(out)
 }

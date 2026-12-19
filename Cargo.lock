@@ -787,6 +787,7 @@ dependencies = [
  "napi",
  "napi-build",
  "napi-derive",
+ "png",
  "serde_json",
  "taffy",
  "tiny-skia",

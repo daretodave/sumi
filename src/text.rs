@@ -113,6 +113,29 @@ impl TextEngine {
         ratio
     }
 
+    /// (underline offset, strikeout offset, stroke size) in em units; offsets are positive above the baseline.
+    pub fn deco_metrics(&mut self, family: &str, weight: u16, italic: bool) -> (f32, f32, f32) {
+        let q = fontdb::Query {
+            families: &[Family::Name(family)],
+            weight: Weight(weight),
+            style: if italic { FontStyle::Italic } else { FontStyle::Normal },
+            ..Default::default()
+        };
+        let fallback = (-0.1, 0.3, 0.07);
+        let Some(id) = self.fs.db().query(&q) else { return fallback };
+        self.fs
+            .get_font(id, Weight(weight))
+            .map(|f| {
+                let m = f.as_swash().metrics(&[]);
+                let upm = m.units_per_em as f32;
+                if upm <= 0.0 || m.stroke_size <= 0.0 {
+                    return fallback;
+                }
+                (m.underline_offset / upm, m.strikeout_offset / upm, m.stroke_size / upm)
+            })
+            .unwrap_or(fallback)
+    }
+
     /// Outline of a glyph in glyph space (y down, origin at the baseline), cached.
     pub fn glyph_path(&mut self, g: &LayoutGlyph) -> Option<Rc<tiny_skia::Path>> {
         let key = (g.font_id, g.glyph_id, g.font_size.to_bits(), g.font_weight.0);
@@ -291,13 +314,19 @@ impl TextBlock {
     pub fn lines(&self) -> Vec<LineInfo<'_>> {
         let Some(buf) = self.buffer.as_ref() else { return vec![] };
         buf.layout_runs()
-            .map(|r| LineInfo { glyphs: r.glyphs, baseline: r.line_y, top: r.line_top, height: r.line_height, width: r.line_w })
+            .map(|r| {
+                let lead = r.glyphs.iter().take_while(|g| r.text.get(g.start..g.end).is_some_and(|t| !t.is_empty() && t.chars().all(|c| c == ' '))).count();
+                let shift: f32 = r.glyphs[..lead].iter().map(|g| g.w).sum();
+                LineInfo { glyphs: &r.glyphs[lead..], x_shift: shift, baseline: r.line_y, top: r.line_top, height: r.line_height, width: r.line_w - shift }
+            })
             .collect()
     }
 }
 
 pub struct LineInfo<'a> {
     pub glyphs: &'a [LayoutGlyph],
+    /// Subtract from every glyph x (leading collapsible spaces on wrapped/ellipsized lines are skipped).
+    pub x_shift: f32,
     pub baseline: f32,
     pub top: f32,
     pub height: f32,

@@ -226,7 +226,7 @@ impl Default for Style {
             border_color: [Rgba::BLACK; 4],
             border_style: [BorderStyle::None; 4],
             radius: [(Len::Px(0.0), Len::Px(0.0)); 4],
-            border_box: true,
+            border_box: false,
             overflow_hidden: false,
             flex_direction: None,
             flex_wrap: FlexWrap::NoWrap,

@@ -168,7 +168,7 @@ export const CASES = [
     },
   },
   {
-    name: 'text-wrap-and-clamp', width: 400, background: BG,
+    name: 'text-wrap-and-clamp', refNote: 'reference ignores -webkit-line-clamp; Sumi clamps', width: 400, background: BG,
     html: `<div style="padding:10px"><p style="margin:0;font-size:20px;line-height:1.5">The quick brown fox jumps over the lazy dog and then keeps on running through the quiet field until night falls.</p>
     <p style="margin:10px 0 0;font-size:20px;line-height:1.5;-webkit-line-clamp:2;overflow:hidden">The quick brown fox jumps over the lazy dog and then keeps on running through the quiet field until night falls, again and again and again.</p>
     <p style="margin:10px 0 0;font-size:20px;line-height:1.5;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">The quick brown fox jumps over the lazy dog and then keeps on running through the quiet field.</p></div>`,
@@ -195,7 +195,7 @@ export const CASES = [
     },
   },
   {
-    name: 'inline-spans', width: 760, background: BG,
+    name: 'inline-spans', refNote: 'reference stacks mixed text/inline children as column items; Sumi flows them inline (per spec)', width: 760, background: BG,
     html: `<div style="font-size:24px;padding:8px">Hello <b style="color:#c00">bold red</b> and <i>italic</i> and <u>underlined</u> <span style="background:#ff0">marked</span> text, <s>struck</s>.</div>`,
     layoutCheck(lay, t) {
       const d = lay.children[0];
@@ -215,7 +215,7 @@ export const CASES = [
     },
   },
   {
-    name: 'img-data-uri', width: 300, height: 120, background: BG,
+    name: 'img-data-uri', refNote: 'reference ignores object-fit:cover on the 2nd image (draws the whole image); Sumi crops per CSS', width: 300, height: 120, background: BG,
     html: `<div style="display:flex;gap:10px"><img src="${makeDataUri()}" width="100" height="100"><img src="${makeDataUri()}" style="width:100px;height:60px;object-fit:cover;border-radius:12px"></div>`,
     check(png, t) {
       t.assert.ok(near(px(png, 20, 20), [255, 0, 0, 255], 20), 'top-left quadrant red');
@@ -262,7 +262,7 @@ export const CASES = [
     expect: { width: 200, height: 77 },
   },
   {
-    name: 'garbage-input', width: 100, height: 60, background: BG,
+    name: 'garbage-input', noCompare: 'malformed input: reference output is an unrelated all-black canvas', width: 100, height: 60, background: BG,
     html: '<div style="width:banana;color:;;;background:linear-gradient(nope)"><<<span<b>unclosed &bogus; &#xZZ;</div></i><p style="@@@:1">x',
   },
   {
@@ -317,7 +317,7 @@ export const GALLERY = Object.entries(TEMPLATES).map(([name, t]) => ({
 
 // Extra heavier cases used by compare/bench.
 export const TEXT_HEAVY = {
-  name: 'text-heavy', width: 1200, height: 630,
+  name: 'text-heavy', refNote: 'reference drops the space around inline <span> inside <p> ("therendering pipelinenow"); Sumi keeps it', width: 1200, height: 630,
   css: `.p{padding:48px;background:#fff;color:#1f2328;height:100%}h1{font-size:44px;margin:0 0 16px}p{font-size:22px;line-height:1.5;margin:0 0 14px;color:#444}.k{color:#0969da;font-weight:700}`,
   html: `<div class="p"><h1>Release notes for the quarterly engineering update</h1>${[1, 2, 3, 4].map((i) => `<p>Paragraph ${i}: the <span class="k">rendering pipeline</span> now shapes text natively, wraps long lines at word boundaries, and keeps the output deterministic across platforms. We measured a large drop in cold-start time, and the memory footprint stays flat even with many concurrent renders in flight.</p>`).join('')}</div>`,
 };
