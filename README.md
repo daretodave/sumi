@@ -15,6 +15,9 @@
   <img alt="memory" src="https://img.shields.io/badge/memory-76%20MB%20(5%C3%97%20less)-0ea5e9">
 </p>
 
+<p align="center"><a href="https://sumi.kit.dave.blue"><img src="https://hcf.kit.dave.blue/sumi-live.svg" alt="Sumi dancing, with the live render count and total render time" width="560"></a></p>
+<p align="center"><sub>Live numbers from the free hosted API that runs on Sumi. <a href="https://sumi.kit.dave.blue">Playground</a> · <a href="https://cdn.kit.dave.blue/sumi/latest/">CDN build</a> · <a href="https://now.hcf.kit.dave.blue">Edge render</a></sub></p>
+
 <p align="center"><b>HTML + CSS in, PNG out, in one native call.</b> No browser, no WASM, no SVG detour.</p>
 
 > **Measured, not marketed.** 1200×630 OG card, Windows 11 x64, Node 24, release build, 50 warm iterations (`node scripts/bench.mjs`):
