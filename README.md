@@ -18,7 +18,7 @@
 <p align="center"><a href="https://sumi.kit.dave.blue"><img src="https://hcf.kit.dave.blue/sumi-live.svg" alt="Sumi dancing, with the live render count and total render time" width="560"></a></p>
 <p align="center"><sub>Live numbers from the free hosted API that runs on Sumi. <a href="https://sumi.kit.dave.blue">Playground</a> · <a href="https://cdn.kit.dave.blue/sumi/latest/">CDN build</a> · <a href="https://now.hcf.kit.dave.blue">Edge render</a></sub></p>
 
-<p align="center"><b>HTML + CSS in, PNG out, in one native call.</b> No browser, no WASM, no SVG detour.</p>
+<p align="center"><b>HTML + CSS in, PNG out, in one call.</b> No browser, no SVG detour. Native in Node and Rust, WebAssembly in the browser and at the edge.</p>
 
 > **Measured, not marketed.** 1200×630 OG card, Windows 11 x64, Node 24, release build, 50 warm iterations (`node scripts/bench.mjs`):
 >
@@ -30,6 +30,65 @@
 > | RSS after run | 385 MB | **76 MB** | **5× less** |
 >
 > The JS pipeline's numbers swing between runs on this machine (153–204 ms warm median across runs); Sumi's stay at 11–12 ms. One machine, so treat the ratios as indicative and run the benchmark yourself.
+
+<p align="center"><img src="assets/readme/hero.gif" alt="Sumi bobbing next to the words: HTML and CSS to images, GIFs and video. Open source. A small Rust renderer." width="720"></p>
+
+<p align="center">
+  <a href="https://sumi.kit.dave.blue"><b>Try it in your browser</b></a> ·
+  <a href="https://sumi.kit.dave.blue/#fonts">Font builder</a> ·
+  <a href="https://hcf.kit.dave.blue">Free hosted API</a> ·
+  <a href="https://hcf.kit.dave.blue/foundry">The Foundry</a> ·
+  <a href="https://cdn.kit.dave.blue/sumi/latest/">CDN build</a> ·
+  <a href="https://crates.io/crates/sumi-render">crates.io</a>
+</p>
+
+## ✨ What you get
+
+| | |
+|---|---|
+| 🖼 **PNG, GIF and raw frames** | One call renders a PNG. `renderGif` and `renderFrames` animate from `{{t}}` templates (math included), so loops come from HTML and CSS alone. |
+| 🧱 **Real layout** | HTML parsing, the CSS cascade, flexbox (Taffy), text shaping (cosmic-text) and painting (tiny-skia) in one pipeline. Gradients, shadows, transforms, rounded clipping, images. |
+| ⚡ **Small and quick** | About 11 ms for a 1200×630 card natively, a 15 ms cold start, 76 MB RSS in my benchmark. The browser build is about 670 KB compressed. |
+| 🌐 **Runs where you do** | Node (napi, 5 platforms), Rust (`cargo add sumi-render`), the browser (WebAssembly from a CDN), and Cloudflare Workers. |
+| 🔤 **Your fonts** | Inter is bundled; add any TTF/OTF, or build an npm package of fonts in the [font builder](https://sumi.kit.dave.blue/#fonts). |
+| 📜 **MIT, clean-room** | Written from the CSS specifications and the docs of the crates it builds on. |
+
+## 🖼 See it
+
+Everything below was drawn by Sumi (these are the hcf examples, which run on it):
+
+<p align="center"><a href="https://hcf.kit.dave.blue/templates"><img src="assets/readme/gallery-templates.png" alt="A grid of 50 example images: OG cards, quotes, certificates, receipts, badges, charts and animations" width="100%"></a></p>
+
+<table align="center"><tr>
+<td><img src="assets/readme/card-github.png" alt="A link-preview card for a GitHub repo" width="100%"></td>
+<td><img src="assets/readme/card-vercel.png" alt="A link-preview card for vercel.com" width="100%"></td>
+<td><img src="assets/readme/card-wikipedia.png" alt="A link-preview card for a Wikipedia article" width="100%"></td>
+</tr></table>
+
+## 🔧 How it works
+
+```mermaid
+flowchart LR
+  A[HTML + CSS] --> B[Parse and cascade]
+  B --> C[Flexbox layout<br/>Taffy]
+  C --> D[Text shaping<br/>cosmic-text]
+  D --> E[Paint<br/>tiny-skia]
+  E --> F[PNG]
+  E --> G[GIF]
+  E --> H[Raw frames<br/>for MP4]
+```
+
+## 🚀 Use it anywhere
+
+| Where | How |
+|---|---|
+| **Node** | `npm i @davidkit/sumi` then `import { render } from '@davidkit/sumi'` |
+| **Rust** | `cargo add sumi-render` then `sumi::render_png(html, &opts)?` |
+| **Browser** | `import Sumi from 'https://cdn.kit.dave.blue/sumi/latest/sumi.js'` then `await Sumi.toDataURL(html, { width: 1200 })` |
+| **Edge** | `https://now.hcf.kit.dave.blue/?html=<h1>Hi</h1>&w=600&h=200` (Sumi inside a Rust Worker) |
+| **HTTP API** | `POST https://hcf.kit.dave.blue/api/render`, free and with no signup |
+
+---
 
 # Sumi
 
