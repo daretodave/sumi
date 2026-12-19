@@ -41,7 +41,7 @@ bundled-font = []
 node = ["dep:napi", "dep:napi-derive"]
 
 [profile.release]
-lto = "thin"
-codegen-units = 4
+lto = "fat"
+codegen-units = 1
 opt-level = 3
 strip = true
