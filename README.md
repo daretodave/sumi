@@ -37,7 +37,8 @@ dependency-light replacement for Satori + resvg.
 HTML+CSS --parse--> DOM --cascade--> styles --Taffy--> boxes --paint (tiny-skia)--> PNG Buffer
 ```
 
-No JS<->WASM hops, no SVG detour, no headless browser. One `renderSync()` / `render()` call.
+No JS<->WASM hops, no SVG detour, no headless browser. One `renderSync()` / `render()` call. Animated GIFs and raw
+video frames come from the same renderer: `renderGif()` / `renderFrames()` (see [Animation](#animation)).
 
 ## Why
 
@@ -103,6 +104,7 @@ npm test                              # node:test corpus (renders to out/)
 cargo test                            # unit tests + the doc example
 node scripts/compare.mjs              # fidelity vs the existing Satori pipeline -> out/compare/
 node scripts/bench.mjs                # benchmark vs the existing pipeline
+node scripts/bench-gif.mjs            # animated GIF benchmark vs the JS GIF path
 ```
 
 > The `node` feature (N-API bindings) is opt-in, so plain `cargo build` / `cargo test` work as for any Rust crate. `npm run build` enables it.
@@ -110,13 +112,15 @@ node scripts/bench.mjs                # benchmark vs the existing pipeline
 ## Usage
 
 ```js
-const { renderSync, render, layout } = require('@daretodave/sumi');
+const { renderSync, render, layout, renderGifSync, renderGif, renderFramesSync, renderFrames } = require('@davidkit/sumi');
 
 const png = renderSync('<div style="padding:40px;background:#111;color:#fff;font-size:48px">Hello</div>', {
   width: 1200, height: 630, scale: 1, background: '#000',
 });
 const png2 = await render(html, { css: '.a{color:red}' });   // libuv threadpool
 const tree = layout(html, { width: 600 });                    // computed box tree (absolute px), for debugging/tests
+const gif = await renderGif(html, { width: 600, height: 340, frameCount: 24, fps: 12 }); // animated GIF, {{ t }} placeholders
+const { width, height, fps, frames } = renderFramesSync(html, { width: 1280, height: 720, frameCount: 90, fps: 30 }); // raw RGBA
 ```
 
 Remote `<img src="https://...">` is **not** fetched. Inline images as `data:` URIs first (unknown sources render as
@@ -132,6 +136,123 @@ empty images).
 | `scale` | number | 1 | pixel ratio, clamped 0.25..4 |
 | `background` | CSS color | transparent | painted behind the content |
 | `fonts` | `{name, data: Buffer, weight?, style?}[]` | Inter 400/700 (+italics) bundled | extra static TTF/OTF faces |
+
+Animation functions add `frames`, `frameCount`, `fps` and `loop`: see [Animation](#animation).
+
+## Animation
+
+`renderGif` / `renderGifSync` return an animated GIF, `renderFrames` / `renderFramesSync` return raw RGBA frames. Both
+take every option `render` takes, plus the animation options below, and both render **inside one native call**: the
+font database is built once per call and shared by all frames (no per-frame JS<->native hop, no SVG detour).
+
+```js
+import { renderGif, renderFrames } from '@davidkit/sumi'
+
+// 1. One templated document. {{ expr }} is evaluated per frame in `html` and in `css`.
+const html = `<div style="display:flex;width:600px;height:340px;background:#0f172a;align-items:center;justify-content:center">
+  <div style="width:{{ 60 + t*140 }}px;height:{{ 60 + t*140 }}px;border-radius:{{ t*60 }}px;
+              background:linear-gradient(135deg,#f97316,#ec4899);transform:rotate({{ t*360 }}deg)"></div>
+</div>`
+const gif = await renderGif(html, { width: 600, height: 340, frameCount: 24, fps: 12 })
+
+// 2. Or explicit HTML per frame.
+const gif2 = await renderGif('', { width: 400, height: 200, frames: [frameA, frameB, frameC], fps: 2 })
+
+// 3. Raw frames: { width, height, fps, frames: Buffer[] }, each frame width*height*4 bytes of straight-alpha RGBA.
+const clip = await renderFrames(html, { width: 600, height: 340, frameCount: 120, fps: 30 })
+```
+
+### Template expressions
+
+`{{ expr }}` where `expr` is arithmetic (`+ - * / %`, parentheses, unary `-`/`+`), numbers, the variables below and the
+functions below. Results are rounded to 3 decimals. There is no `eval`: it is a small recursive-descent parser. An
+unknown variable/function, a syntax error or a non-finite result (`1/0`, `sqrt(-1)`) throws an `Error` naming the
+expression. Braces that do not hold an expression (`{{ }}`, `{{ a:b }}`, a stray `{{`) are left untouched.
+Compatible with `fillFrame` in the JS pipeline (`htmlcsstoimage-free/lib/gif.js`).
+
+| name | meaning |
+|---|---|
+| `t` | progress 0..1 (`i / (n-1)`; 0 for a single frame) |
+| `i`, `n` | frame index (0-based) and frame count |
+| `s` | seconds (`i / fps`) |
+| `pi` | 3.14159... |
+| `sin cos abs round floor ceil sqrt min max` | functions (`min`/`max` take 1+ arguments; `round` rounds halves up like `Math.round`) |
+
+Names are case-insensitive. Examples: `{{ t*360 }}`, `{{ sin(t*2*pi)*20 }}`, `{{ min(100, i*12) }}`, `{{ 50 + 50*cos(s*3) }}`.
+
+### Animation options
+
+Everything in the [options table](#options) (`css`, `width`, `height`, `scale`, `background`, `fonts`) plus:
+
+| option | type | default | meaning |
+|---|---|---|---|
+| `frames` | string[] | - | explicit HTML per frame (GIF 1..=120, raw 1..=600). Overrides `html` and `frameCount`; placeholders still work |
+| `frameCount` | number | 24 | frames rendered from the templated `html`; clamped 2..=120 (GIF) / 2..=600 (raw) |
+| `fps` | number | 12 | clamped 1..=50 (GIF) / 1..=240 (raw). GIF delays are whole centiseconds, so 12 fps plays at 12.5 fps |
+| `loop` | boolean | true | GIF only: loop forever (`false` plays once) |
+| `width` | number | **600** | animation default is 600 (not 1200) |
+
+GIF specifics:
+
+- Max **1000 px per side** of output (after `scale`) and 120 frames; larger input throws instead of silently shrinking.
+- GIF has no alpha: frames are composited onto `background` (default white; a translucent `background` is composited over white).
+- Every frame must have the same size. With auto height a height that changes between frames throws; pass `height`.
+- Encoder: frame-delta optimised (each frame after the first is cropped to the changed rectangle and unchanged pixels
+  are written transparent), local palettes per frame. Frames with at most 255 colors in the changed area (flat UI
+  usually) get an exact palette; otherwise a median-cut quantiser (no dithering, so smooth gradients show some banding).
+  Identical consecutive frames are rendered once and cost a 1x1 patch.
+
+Raw frames (`renderFrames`): `background` defaults to transparent (alpha is kept, straight/unpremultiplied); the whole
+set must stay under 1 GiB (it throws with advice to render in chunks otherwise).
+
+### Video with ffmpeg
+
+Frames are plain RGBA, so piping them to ffmpeg is a one-liner (not run on the machine this was developed on, which has
+no ffmpeg; the flags are standard `rawvideo` input):
+
+```js
+// render.mjs:  node render.mjs | ffmpeg -f rawvideo -pix_fmt rgba -s 1280x720 -r 30 -i - -pix_fmt yuv420p -y out.mp4
+import { renderFramesSync } from '@davidkit/sumi'
+const { frames } = renderFramesSync(html, { width: 1280, height: 720, frameCount: 90, fps: 30, background: '#000' })
+for (const f of frames) process.stdout.write(f)
+```
+
+Use `-c:v libvpx-vp9 out.webm` for WebM. `yuv420p` needs even dimensions; set `-s` to `width`x`height` as returned.
+
+### Animation benchmark
+
+`node scripts/bench-gif.mjs` renders the same scene (a rotating, growing gradient card with text and a box-shadow on a
+gradient stage; `{{ }}` templated) through each engine, each in its own child process; "total" is the median of 5 warm
+runs, "cold" is module import + the first GIF. The JS path is `htmlcsstoimage-free/lib/render.js`
+`renderImage({format: 'gif'})` (Satori -> SVG -> resvg -> gifenc, one frame at a time). Windows 11 x64, Node 24.18,
+release build, **a busy machine** (other builds/servers were running):
+
+| size | frames | engine | total (ms) | ms / frame | output | vs JS | cold (ms) | RSS (MB) |
+|---|---|---|---|---|---|---|---|---|
+| 600x340 | 24 | satori+resvg+gifenc (JS) | 7937 | 330.7 | 221 KB | 1x | 13605 | 459 |
+| 600x340 | 24 | sumi renderGifSync | 249 | 10.4 | 290 KB | 31.9x faster | 259 | 56 |
+| 600x340 | 24 | sumi renderFramesSync (raw RGBA) | 181 | 7.5 | 19 MB raw | 43.9x faster | 214 | 170 |
+| 600x340 | 60 | satori+resvg+gifenc (JS) | 24394 | 406.6 | 555 KB | 1x | 29343 | 951 |
+| 600x340 | 60 | sumi renderGifSync | 396 | 6.6 | 784 KB | 61.6x faster | 467 | 60 |
+| 600x340 | 60 | sumi renderFramesSync (raw RGBA) | 305 | 5.1 | 47 MB raw | 79.9x faster | 298 | 340 |
+| 1000x560 | 24 | satori+resvg+gifenc (JS) | 5771 | 240.5 | 375 KB | 1x | 6490 | 919 |
+| 1000x560 | 24 | sumi renderGifSync | 371 | 15.4 | 481 KB | 15.6x faster | 390 | 58 |
+| 1000x560 | 24 | sumi renderFramesSync (raw RGBA) | 262 | 10.9 | 51 MB raw | 22.0x faster | 273 | 363 |
+| 1000x560 | 60 | satori+resvg+gifenc (JS) | 13193 | 219.9 | 944 KB | 1x | 14281 | 2058 |
+| 1000x560 | 60 | sumi renderGifSync | 720 | 12.0 | 1319 KB | 18.3x faster | 739 | 62 |
+| 1000x560 | 60 | sumi renderFramesSync (raw RGBA) | 549 | 9.1 | 128 MB raw | 24.0x faster | 549 | 824 |
+
+Treat the ratios as indicative, not exact. Across three runs on this machine the JS path swung between 140 and 410 ms
+per frame (e.g. 600x340 / 24 frames: 3.4 s, 8.1 s, 7.9 s) while Sumi's GIF stayed at 5-15 ms per frame (600x340 / 24
+frames: 207-250 ms once the quantiser below was in; the first version, with NeuQuant, was 750 ms), so the speed-up is
+roughly **15-60x** depending on size and the JS path's mood. Memory: 56-62 MB RSS for GIFs (frames are encoded as they
+are rendered) vs 450-2000 MB for the JS path; raw frames are held in memory (about `frames * width * height * 4` bytes).
+
+Size and quality notes, honestly: on this gradient-and-shadow-heavy scene Sumi's GIFs are about 1.3-1.4x *larger* than the
+JS path's (290 vs 221 KB at 600x340 / 24 frames) because gifenc quantises to a coarser palette (fewer distinct colors,
+longer LZW runs); Sumi keeps finer palettes and the frame-delta trick only helps where pixels actually stay still
+(a flat UI with one small moving element produces very small files: a 60px dot sliding across a 600x340 stage is 14 KB for 24 frames). Neither encoder dithers.
+
 
 ## Behavior (Satori-compatible defaults)
 
@@ -180,7 +301,7 @@ empty images).
 
 `src/`: `html.rs` tokenizer/tree builder, `css.rs` values + stylesheet/selectors, `style.rs` cascade and computed
 style, `layout.rs` box tree + Taffy, `text.rs` fonts/shaping/line layout, `paint.rs` rasterizer, `gradient.rs`,
-`shadow.rs` (shadow parsing + box-blur), `img.rs` (data-URI decode), `node.rs` (napi bindings, feature `node`).
+`shadow.rs` (shadow parsing + box-blur), `img.rs` (data-URI decode), `anim.rs` (frame-template expression parser), `gifenc.rs` (GIF encoder), `node.rs` (napi bindings, feature `node`).
 Text is drawn as vector outlines (like resvg does), so it scales and transforms exactly.
 
 ### Crates
@@ -193,6 +314,7 @@ Text is drawn as vector outlines (like resvg does), so it scales and transforms 
 | csscolorparser | 0.9 | color syntaxes |
 | image | 0.25 (png/jpeg/webp/gif only) | decoders |
 | png | 0.18 | fast encoder (fast deflate, RGB when opaque) |
+| gif | 0.14 | GIF89a writer + LZW (palettes/quantisation/delta frames are in `src/gifenc.rs`) |
 | napi / napi-derive | 3.x | bindings |
 
 HTML tokenizer, CSS parser, cascade, shadows and gradients are written from scratch.
