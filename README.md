@@ -44,7 +44,7 @@
 
 ## ✨ What you get
 
-| | |
+| Feature | What it does |
 |---|---|
 | 🖼 **PNG, GIF and raw frames** | One call renders a PNG. `renderGif` and `renderFrames` animate from `{{t}}` templates (math included), so loops come from HTML and CSS alone. |
 | 🧱 **Real layout** | HTML parsing, the CSS cascade, flexbox (Taffy), text shaping (cosmic-text) and painting (tiny-skia) in one pipeline. Gradients, shadows, transforms, rounded clipping, images. |
