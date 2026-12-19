@@ -71,10 +71,6 @@ jobs:
       - run: npm ci
       - uses: actions/download-artifact@v4
         with: { path: artifacts, pattern: 'bindings-*' }
-      - name: Check npm authentication (prints the account name only)
-        run: npm whoami
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
       - run: npx napi create-npm-dirs
       - run: npx napi artifacts
       # napi publishes the platform packages itself, so it needs the real token (setup-node only exports a dummy placeholder)
