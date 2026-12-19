@@ -31,6 +31,7 @@
     "test:rust": "cargo test",
     "compare": "node scripts/compare.mjs",
     "bench": "node scripts/bench.mjs",
+    "bench:gif": "node scripts/bench-gif.mjs",
     "artifacts": "napi artifacts",
     "prepublishOnly": "napi prepublish -t npm",
     "version": "napi version"
