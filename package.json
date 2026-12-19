@@ -1,6 +1,6 @@
 {
   "name": "@davidkit/sumi",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Native HTML+CSS to PNG for Node (Rust + napi-rs). ~11 ms per OG card, ~14x faster than a JS SVG pipeline. No browser, no WASM.",
   "main": "index.js",
   "types": "index.d.ts",

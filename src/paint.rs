@@ -471,7 +471,9 @@ impl Painter<'_> {
                     let (pw, ph) = (pm.width() as f32, pm.height() as f32);
                     let tiles = tile_origins(ax, ay, aw, ah, tw_, th_, pos, rep, w, h);
                     for (tx, ty) in tiles {
-                        let t = ts.pre_translate(tx, ty).pre_scale(tw_ / pw, th_ / ph);
+                        // `fill_path` below applies `ts` to the shader itself, so the pattern transform must be local (adding `ts` here applied it twice and
+                        // shifted images drawn inside translated layers: clipped, rotated or overflow:hidden boxes).
+                        let t = Transform::from_translate(tx, ty).pre_scale(tw_ / pw, th_ / ph);
                         let paint = Paint {
                             shader: Pattern::new(pm.as_ref(), SpreadMode::Pad, FilterQuality::Bilinear, 1.0, t),
                             anti_alias: true,
@@ -645,7 +647,8 @@ fn paint_image(d: &Decoded, s: &Style, target: &mut Pixmap, ts: Transform, clip:
     let dev_w = (dw * scale).ceil().max(1.0) as u32;
     let dev_h = (dh * scale).ceil().max(1.0) as u32;
     let Some(pm) = d.to_pixmap(Some((dev_w, dev_h))) else { return };
-    let t = ts.pre_translate(dx, dy).pre_scale(dw / pm.width() as f32, dh / pm.height() as f32);
+    // Local transform only: `fill_path` applies `ts` to the shader (see the background-image code above).
+    let t = Transform::from_translate(dx, dy).pre_scale(dw / pm.width() as f32, dh / pm.height() as f32);
     let quality = FilterQuality::Bilinear;
     let paint = Paint { shader: Pattern::new(pm.as_ref(), SpreadMode::Pad, quality, 1.0, t), anti_alias: true, ..Paint::default() };
     // Visible part: destination rect clipped to the content box.

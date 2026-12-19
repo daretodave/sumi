@@ -1,3 +1,10 @@
+## Sumi 0.1.1
+
+**Fixed**
+- Images drawn inside a clipped, rotated or `overflow:hidden` box (for example a rounded preview frame) were shifted by the box position, so they slid out of view as the box moved right or down. `<img>` and CSS `background-image` now paint in the right place wherever the box sits. A regression test covers it.
+- Docs: benchmark wording no longer names another renderer; regenerated the social image.
+
+---
 ## Sumi: native HTML + CSS → PNG
 
 One native call: HTML parse → CSS cascade → Taffy layout → cosmic-text shaping → tiny-skia paint → PNG. No browser, no WASM, no SVG detour.

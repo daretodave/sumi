@@ -84,3 +84,21 @@ test('gradient on a box that is not at the canvas origin spans the whole box (al
     t.assert.ok(Math.abs(rm - 127) < 12 && Math.abs(bm - 127) < 12, `middle is mixed (scale ${scale}): ${rm},${bm}`);
   }
 });
+
+// Regression: images painted inside a translated layer (overflow:hidden / rotated / clipped box) were offset by the box position, because the
+// image shader transform already included the layer transform that fill_path applies again. The same image must look identical wherever it sits.
+test('images keep their content wherever the box is (clipped box, left vs right side)', async (t) => {
+  const { makeDataUri } = await import('./fixtures.mjs');
+  const src = makeDataUri(2, 2, [[255, 0, 0], [0, 255, 0], [0, 0, 255], [255, 255, 0]]);   // red | green over blue | yellow
+  const at = (left, extra = '') => PNG.sync.read(sumi.renderSync(
+    `<div style="position:relative;width:100%;height:100%;background:#000"><div style="position:absolute;top:20px;left:${left}px;width:100px;height:100px;overflow:hidden;${extra}"><img src="${src}" style="width:100%;height:100%"></div></div>`,
+    { width: 800, height: 160 }));
+  const sample = (png, left) => [[left + 20, 40], [left + 80, 40], [left + 20, 100], [left + 80, 100]].map(([x, y]) => { const i = (y * png.width + x) * 4; return [png.data[i], png.data[i + 1], png.data[i + 2]]; });
+  const want = [[255, 0, 0], [0, 255, 0], [0, 0, 255], [255, 255, 0]];
+  for (const left of [10, 300, 690]) {
+    const got = sample(at(left), left);
+    got.forEach((c, i) => t.assert.ok(c.every((v, k) => Math.abs(v - want[i][k]) < 40), `left=${left} quadrant ${i}: got ${c} want ${want[i]}`));
+  }
+  const rot = sample(at(690, 'transform:rotate(0.01deg);'), 690);
+  rot.forEach((c, i) => t.assert.ok(c.every((v, k) => Math.abs(v - want[i][k]) < 60), `rotated box quadrant ${i}: got ${c} want ${want[i]}`));
+});
