@@ -1,4 +1,4 @@
-// Benchmark Sumi vs a JS SVG pipeline (the reference). Each engine/case runs in its own child process
+// Benchmark Sumi vs Satori + resvg (the reference). Each engine/case runs in its own child process
 // (so RSS is isolated). Cold = import + first render; warm = 50 further renders.
 //   node scripts/bench.mjs [--iters 50] [--ref Z:/htmlcsstoimage-free]
 import { spawnSync } from 'node:child_process';
@@ -42,7 +42,7 @@ for (const name of CASES) {
     const line = r.stdout.trim().split('\n').filter((l) => l.startsWith('{')).pop();
     if (!line) { console.error(r.stderr); throw new Error('child failed'); }
     const d = JSON.parse(line);
-    rows.push({ name, engine: engine === 'ref' ? 'JS SVG pipeline' : 'sumi', cold: d.cold, med: pct(d.times, 50), p95: pct(d.times, 95), rss: d.rss });
+    rows.push({ name, engine: engine === 'ref' ? 'satori+resvg' : 'sumi', cold: d.cold, med: pct(d.times, 50), p95: pct(d.times, 95), rss: d.rss });
   }
 }
 const md = ['| case | engine | cold (ms) | warm median (ms) | warm p95 (ms) | RSS after (MB) |', '|---|---|---|---|---|---|',

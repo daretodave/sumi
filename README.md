@@ -10,7 +10,7 @@
 </p>
 <p align="center">
   <img alt="warm render" src="https://img.shields.io/badge/render-11%20ms%20per%20OG%20card-34d399">
-  <img alt="14x faster than a JS SVG pipeline" src="https://img.shields.io/badge/vs%20a%20JS%20SVG%20pipeline-14%C3%97%20faster-7c3aed">
+  <img alt="vs satori" src="https://img.shields.io/badge/vs%20Satori%2Bresvg-14%C3%97%20faster-7c3aed">
   <img alt="cold start" src="https://img.shields.io/badge/cold%20start-15%20ms-ff7a59">
   <img alt="memory" src="https://img.shields.io/badge/memory-76%20MB%20(5%C3%97%20less)-0ea5e9">
 </p>
@@ -22,14 +22,14 @@
 
 > **Measured, not marketed.** 1200×630 OG card, Windows 11 x64, Node 24, release build, 50 warm iterations (`node scripts/bench.mjs`):
 >
-> | | JS SVG pipeline | **Sumi** | |
+> | | Satori + resvg | **Sumi** | |
 > |---|---|---|---|
 > | warm median | 155.9 ms | **10.9 ms** | **14× faster** |
 > | warm p95 | 234.8 ms | **11.5 ms** | |
 > | cold (import + first render) | 421 ms | **15 ms** | **28× faster** |
 > | RSS after run | 385 MB | **76 MB** | **5× less** |
 >
-> The JS pipeline's numbers swing between runs on this machine (153–204 ms warm median across runs); Sumi's stay at 11–12 ms. One machine, so treat the ratios as indicative and run the benchmark yourself.
+> Satori's numbers swing between runs on this machine (153–204 ms warm median across runs); Sumi's stay at 11–12 ms. One machine, so treat the ratios as indicative and run the benchmark yourself.
 
 <p align="center"><img src="assets/readme/hero.gif" alt="Sumi bobbing next to the words: HTML and CSS to images, GIFs and video. Open source. A small Rust renderer." width="720"></p>
 
@@ -285,21 +285,21 @@ Use `-c:v libvpx-vp9 out.webm` for WebM. `yuv420p` needs even dimensions; set `-
 `node scripts/bench-gif.mjs` renders the same scene (a rotating, growing gradient card with text and a box-shadow on a
 gradient stage; `{{ }}` templated) through each engine, each in its own child process; "total" is the median of 5 warm
 runs, "cold" is module import + the first GIF. The JS path is `htmlcsstoimage-free/lib/render.js`
-`renderImage({format: 'gif'})` (JS layout -> SVG -> rasterizer -> GIF encoder, one frame at a time). Windows 11 x64, Node 24.18,
+`renderImage({format: 'gif'})` (Satori -> SVG -> resvg -> gifenc, one frame at a time). Windows 11 x64, Node 24.18,
 release build, **a busy machine** (other builds/servers were running):
 
 | size | frames | engine | total (ms) | ms / frame | output | vs JS | cold (ms) | RSS (MB) |
 |---|---|---|---|---|---|---|---|---|
-| 600x340 | 24 | JS SVG pipeline + gif encoder | 7937 | 330.7 | 221 KB | 1x | 13605 | 459 |
+| 600x340 | 24 | satori+resvg+gifenc (JS) | 7937 | 330.7 | 221 KB | 1x | 13605 | 459 |
 | 600x340 | 24 | sumi renderGifSync | 249 | 10.4 | 290 KB | 31.9x faster | 259 | 56 |
 | 600x340 | 24 | sumi renderFramesSync (raw RGBA) | 181 | 7.5 | 19 MB raw | 43.9x faster | 214 | 170 |
-| 600x340 | 60 | JS SVG pipeline + gif encoder | 24394 | 406.6 | 555 KB | 1x | 29343 | 951 |
+| 600x340 | 60 | satori+resvg+gifenc (JS) | 24394 | 406.6 | 555 KB | 1x | 29343 | 951 |
 | 600x340 | 60 | sumi renderGifSync | 396 | 6.6 | 784 KB | 61.6x faster | 467 | 60 |
 | 600x340 | 60 | sumi renderFramesSync (raw RGBA) | 305 | 5.1 | 47 MB raw | 79.9x faster | 298 | 340 |
-| 1000x560 | 24 | JS SVG pipeline + gif encoder | 5771 | 240.5 | 375 KB | 1x | 6490 | 919 |
+| 1000x560 | 24 | satori+resvg+gifenc (JS) | 5771 | 240.5 | 375 KB | 1x | 6490 | 919 |
 | 1000x560 | 24 | sumi renderGifSync | 371 | 15.4 | 481 KB | 15.6x faster | 390 | 58 |
 | 1000x560 | 24 | sumi renderFramesSync (raw RGBA) | 262 | 10.9 | 51 MB raw | 22.0x faster | 273 | 363 |
-| 1000x560 | 60 | JS SVG pipeline + gif encoder | 13193 | 219.9 | 944 KB | 1x | 14281 | 2058 |
+| 1000x560 | 60 | satori+resvg+gifenc (JS) | 13193 | 219.9 | 944 KB | 1x | 14281 | 2058 |
 | 1000x560 | 60 | sumi renderGifSync | 720 | 12.0 | 1319 KB | 18.3x faster | 739 | 62 |
 | 1000x560 | 60 | sumi renderFramesSync (raw RGBA) | 549 | 9.1 | 128 MB raw | 24.0x faster | 549 | 824 |
 
@@ -385,9 +385,9 @@ HTML tokenizer, CSS parser, cascade, shadows and gradients are written from scra
 Sumi is MIT-licensed and independently written from the CSS specifications and the docs of the crates above.
 No third-party renderer source was copied, translated or adapted: behavior was checked against observable output only. Bundled font: Inter (SIL OFL 1.1, `fonts/OFL.txt`).
 
-## Fidelity vs a reference JS pipeline
+## Fidelity vs Satori + resvg
 
-Every corpus case is rendered by a reference JS SVG pipeline and by Sumi, flattened onto white and compared with `pixelmatch` (threshold 0.1).
+Every corpus case is rendered by Satori + resvg and by Sumi, flattened onto white and compared with `pixelmatch` (threshold 0.1).
 Measured on this machine (percentage of mismatched pixels; AA-ignored / AA-counted):
 
 | case | mismatch | notes |
@@ -420,9 +420,9 @@ subsequent renders (Windows 11, Node 24.18, release build, 1200x630 output):
 
 | case | engine | cold (ms) | warm median (ms) | warm p95 (ms) | RSS after (MB) |
 |---|---|---|---|---|---|
-| tpl-og-card | JS SVG pipeline | 559 | 203.98 | 302.92 | 355 |
+| tpl-og-card | satori+resvg | 559 | 203.98 | 302.92 | 355 |
 | tpl-og-card | sumi | 15 | 11.34 | 13.20 | 76 |
-| text-heavy | JS SVG pipeline | 458 | 167.54 | 183.77 | 454 |
+| text-heavy | satori+resvg | 458 | 167.54 | 183.77 | 454 |
 | text-heavy | sumi | 17 | 12.26 | 13.31 | 83 |
 
 The reference's warm numbers vary noticeably between runs on this machine (a previous run measured 153 ms median
