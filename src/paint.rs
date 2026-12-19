@@ -431,7 +431,7 @@ impl Painter<'_> {
                     let Some(shader) = gradient::build_shader(g, tw_, th_, &lctx) else { continue };
                     for (tx, ty) in tiles {
                         let mut sh = shader.clone();
-                        sh.transform(ts.pre_translate(tx, ty));
+                        sh.transform(Transform::from_translate(tx, ty)); // `fill_path` applies `ts` to the shader itself
                         let paint = Paint { shader: sh, anti_alias: true, ..Paint::default() };
                         // tile rect clipped to the border box
                         let (x0, y0) = (tx.max(0.0), ty.max(0.0));

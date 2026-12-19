@@ -72,3 +72,15 @@ test('background option fills the canvas', (t) => {
   const png = PNG.sync.read(sumi.renderSync('<div style="height:10px"></div>', { width: 20, height: 20, background: '#336699' }));
   t.assert.deepEqual([...png.data.slice(0, 4)], [0x33, 0x66, 0x99, 255]);
 });
+
+test('gradient on a box that is not at the canvas origin spans the whole box (also scaled)', (t) => {
+  const html = '<div style="display:flex;width:300px;height:200px;background:#000;align-items:center;justify-content:center"><div style="width:100px;height:100px;background:linear-gradient(90deg,#ff0000,#0000ff)"></div></div>';
+  for (const scale of [1, 2]) {
+    const png = PNG.sync.read(sumi.renderSync(html, { width: 300, height: 200, scale }));
+    const at = (x) => { const o = ((100 * scale) * png.width + x * scale) * 4; return [png.data[o], png.data[o + 2]]; };
+    const [rl, bl] = at(101), [rr, br] = at(198), [rm, bm] = at(150);
+    t.assert.ok(rl > 240 && bl < 15, `left edge is red (scale ${scale}): ${rl},${bl}`);
+    t.assert.ok(rr < 15 && br > 240, `right edge is blue (scale ${scale}): ${rr},${br}`);
+    t.assert.ok(Math.abs(rm - 127) < 12 && Math.abs(bm - 127) < 12, `middle is mixed (scale ${scale}): ${rm},${bm}`);
+  }
+});
