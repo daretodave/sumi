@@ -81,7 +81,8 @@ jobs:
       - run: npx napi prepublish -t npm --no-gh-release
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-      - run: npm publish --access public --provenance
+      # the platform packages were just published by the napi step above; --ignore-scripts stops the prepublishOnly hook from uploading them a second time
+      - run: npm publish --access public --provenance --ignore-scripts
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 

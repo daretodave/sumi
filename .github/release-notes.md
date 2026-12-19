@@ -1,3 +1,8 @@
+## Sumi 0.1.2
+
+First release published to npm: `npm i @davidkit/sumi` (native binaries for macOS arm64/x64, Linux x64/arm64 and Windows x64). Same code as 0.1.1.
+
+---
 ## Sumi 0.1.1
 
 **Fixed**
