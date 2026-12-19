@@ -126,8 +126,10 @@ fn solid(c: Rgba) -> Paint<'static> {
     p
 }
 
-/// Device-space integer bounds of a local rect.
-fn device_bounds(ts: Transform, x: f32, y: f32, w: f32, h: f32, cw: u32, ch: u32, margin: f32) -> Option<(i32, i32, u32, u32)> {
+/// Device-space integer bounds of a local rect, grown by `margin`. When `clamp` is set the result is
+/// limited to the canvas; blurred layers pass `false` so the blur sees the full shape.
+#[allow(clippy::too_many_arguments)]
+fn device_bounds(ts: Transform, x: f32, y: f32, w: f32, h: f32, cw: u32, ch: u32, margin: f32, clamp: bool) -> Option<(i32, i32, u32, u32)> {
     let mut pts = [
         tiny_skia::Point::from_xy(x, y),
         tiny_skia::Point::from_xy(x + w, y),
@@ -145,12 +147,17 @@ fn device_bounds(ts: Transform, x: f32, y: f32, w: f32, h: f32, cw: u32, ch: u32
     if !(x0.is_finite() && y0.is_finite() && x1.is_finite() && y1.is_finite()) {
         return None;
     }
-    let x0 = ((x0 - margin).floor() as i32).max(-(margin as i32) * 0);
-    let y0 = ((y0 - margin).floor() as i32).max(0);
-    let x0 = x0.max(0);
-    let x1 = ((x1 + margin).ceil() as i32).min(cw as i32);
-    let y1 = ((y1 + margin).ceil() as i32).min(ch as i32);
-    if x1 <= x0 || y1 <= y0 {
+    let mut x0 = (x0 - margin).floor() as i32;
+    let mut y0 = (y0 - margin).floor() as i32;
+    let mut x1 = (x1 + margin).ceil() as i32;
+    let mut y1 = (y1 + margin).ceil() as i32;
+    if clamp {
+        x0 = x0.max(0);
+        y0 = y0.max(0);
+        x1 = x1.min(cw as i32);
+        y1 = y1.min(ch as i32);
+    }
+    if x1 <= x0 || y1 <= y0 || (x1 - x0) as i64 * (y1 - y0) as i64 > 48_000_000 {
         return None;
     }
     Some((x0, y0, (x1 - x0) as u32, (y1 - y0) as u32))
@@ -240,7 +247,7 @@ impl Painter<'_> {
             }
             // Render into an offscreen layer covering the subtree, then composite with opacity.
             let region = match self.subtree_bounds(idx, true) {
-                Some(bb) => device_bounds(ts, bb[0], bb[1], bb[2] - bb[0], bb[3] - bb[1], self.cw, self.ch, 2.0),
+                Some(bb) => device_bounds(ts, bb[0], bb[1], bb[2] - bb[0], bb[3] - bb[1], self.cw, self.ch, 2.0, true),
                 None => Some((0, 0, self.cw, self.ch)),
             };
             let Some((rx, ry, rw, rh)) = region else { return };
@@ -352,7 +359,7 @@ impl Painter<'_> {
             }
             let sigma = sh.blur / 2.0 * self.scale;
             let margin = (sigma * 3.0).ceil();
-            let Some((rx, ry, rw, rh)) = device_bounds(ts, sx, sy, sw, shh, tw, th, margin) else { continue };
+            let Some((rx, ry, rw, rh)) = device_bounds(ts, sx, sy, sw, shh, tw, th, margin, false) else { continue };
             let Some(mut layer) = Pixmap::new(rw, rh) else { continue };
             let lts = ts.post_translate(-(rx as f32), -(ry as f32));
             layer.fill_path(&path, &solid(Rgba::BLACK), FillRule::Winding, lts, None);
@@ -375,7 +382,7 @@ impl Painter<'_> {
         for sh in insets.into_iter().rev() {
             let sigma = sh.blur / 2.0 * self.scale;
             let margin = (sigma * 3.0).ceil() + 2.0;
-            let Some((rx, ry, rw, rh)) = device_bounds(ts, px, py, pw, ph, tw, th, margin) else { continue };
+            let Some((rx, ry, rw, rh)) = device_bounds(ts, px, py, pw, ph, tw, th, margin, false) else { continue };
             let Some(mut layer) = Pixmap::new(rw, rh) else { continue };
             let lts = ts.post_translate(-(rx as f32), -(ry as f32));
             // Frame: a huge rect minus the (offset, shrunk) hole.
@@ -684,7 +691,7 @@ fn paint_text(block: &mut TextBlock, eng: &mut TextEngine, target: &mut Pixmap, 
         let max_w = lines.iter().map(|l| l.width).fold(0.0f32, f32::max).max(width);
         let pad = block.base_size;
         let (tw, th) = (target.width(), target.height());
-        let Some((rx, ry, rw, rh)) = device_bounds(ts, sh.x - pad, sh.y - pad, max_w + 2.0 * pad, total_h + 2.0 * pad, tw, th, margin) else { continue };
+        let Some((rx, ry, rw, rh)) = device_bounds(ts, sh.x - pad, sh.y - pad, max_w + 2.0 * pad, total_h + 2.0 * pad, tw, th, margin, false) else { continue };
         let Some(mut layer) = Pixmap::new(rw, rh) else { continue };
         let lts = ts.post_translate(-(rx as f32), -(ry as f32)).pre_translate(sh.x, sh.y);
         draw_glyphs(&lines, runs, eng, &mut layer, lts, None, Some(Rgba::BLACK));

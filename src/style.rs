@@ -690,6 +690,25 @@ fn parse_bg_repeat(v: &str) -> Option<(bool, bool)> {
     }
 }
 
+/// Puts spaces around top-level `/` so that `0 0/50px` tokenizes as `0 0 / 50px`.
+fn space_slashes(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 4);
+    let mut depth = 0i32;
+    for c in s.chars() {
+        match c {
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            '/' if depth == 0 => {
+                out.push_str(" / ");
+                continue;
+            }
+            _ => {}
+        }
+        out.push(c);
+    }
+    out
+}
+
 fn apply_background_shorthand(s: &mut Style, value: &str, lctx: &LenCtx) {
     let layers = split_top(value, ',');
     let mut images = vec![];
@@ -705,7 +724,8 @@ fn apply_background_shorthand(s: &mut Style, value: &str, lctx: &LenCtx) {
         let mut repeat = (true, true);
         let mut in_size = false;
         let mut layer_color = None;
-        for t in split_top(layer, ' ') {
+        let spaced = space_slashes(layer);
+        for t in split_top(&spaced, ' ') {
             if t == "/" {
                 in_size = true;
             } else if t.contains('(') && (t.starts_with("url(") || gradient::is_gradient_fn(&t[..t.find('(').unwrap()].to_ascii_lowercase())) {

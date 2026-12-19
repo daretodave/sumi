@@ -27,7 +27,7 @@
   "scripts": {
     "build": "napi build --platform --release",
     "build:debug": "napi build --platform",
-    "test": "node --test test/",
+    "test": "node --test test/*.test.mjs",
     "test:rust": "cargo test --no-default-features --features bundled-font",
     "compare": "node scripts/compare.mjs",
     "bench": "node scripts/bench.mjs"
