@@ -1,6 +1,6 @@
 //! N-API bindings.
 
-use crate::{FontInput, Options};
+use crate::{AnimSpec, FontInput, Options};
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
 use std::sync::Arc;
@@ -34,7 +34,10 @@ pub struct RenderOptions {
 }
 
 fn convert(o: Option<RenderOptions>) -> Options {
-    let mut out = Options::default();
+    convert_with(o, Options::default())
+}
+
+fn convert_with(o: Option<RenderOptions>, mut out: Options) -> Options {
     let Some(o) = o else { return out };
     if let Some(c) = o.css {
         out.css = c;
@@ -103,4 +106,150 @@ pub fn layout(html: String, options: Option<RenderOptions>) -> Result<serde_json
     let opts = convert(options);
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| crate::layout_json(&html, &opts)))
         .map_err(|_| Error::from_reason("sumi: internal error while computing layout"))
+}
+
+// ---------------------------------------------------------------------------------------------
+// Animation
+// ---------------------------------------------------------------------------------------------
+
+/// Options for `renderGif` / `renderFrames`: everything `render` accepts plus the animation fields.
+/// Per-frame placeholders `{{ expr }}` (variables `t i n s pi`, functions `sin cos abs round floor ceil sqrt
+/// min max`) are evaluated in both `html` and `css`.
+#[napi(object)]
+pub struct AnimationOptions {
+    /// Extra CSS, applied after `<style>` blocks in the HTML (may contain `{{ }}` placeholders).
+    pub css: Option<String>,
+    /// Output width in CSS px (default 600).
+    pub width: Option<f64>,
+    /// Output height in CSS px; omit for auto height (must then be identical for every frame).
+    pub height: Option<f64>,
+    /// Pixel ratio (default 1, clamped to 0.25..4).
+    pub scale: Option<f64>,
+    /// Background color. GIF has no alpha, so the default there is white; `renderFrames` defaults to transparent.
+    pub background: Option<String>,
+    /// Extra fonts. Inter 400/700 (+italic) is bundled.
+    pub fonts: Option<Vec<FontOption>>,
+    /// Explicit HTML per frame (GIF: 1..=120 entries, frames: 1..=600). Overrides `html` and `frameCount`.
+    pub frames: Option<Vec<String>>,
+    /// Frames to render from the templated `html` (default 24; GIF 2..=120, frames 2..=600).
+    pub frame_count: Option<u32>,
+    /// Frames per second (default 12; GIF 1..=50, frames 1..=240).
+    pub fps: Option<f64>,
+    /// GIF only: loop forever (default true).
+    #[napi(js_name = "loop")]
+    pub loop_: Option<bool>,
+}
+
+/// Raw RGBA frames, ready to pipe to ffmpeg (`-f rawvideo -pix_fmt rgba`).
+#[napi(object)]
+pub struct RawFrames {
+    pub width: u32,
+    pub height: u32,
+    pub fps: f64,
+    /// One `width * height * 4` byte RGBA (straight alpha) buffer per frame.
+    pub frames: Vec<Buffer>,
+}
+
+struct AnimParams {
+    opts: Options,
+    spec: AnimSpec,
+}
+
+fn convert_anim(o: Option<AnimationOptions>, max_fps: f64) -> AnimParams {
+    let base = Options { width: 600.0, ..Options::default() };
+    let mut spec = AnimSpec::default();
+    let Some(a) = o else { return AnimParams { opts: base, spec } };
+    let r = RenderOptions { css: a.css, width: a.width, height: a.height, scale: a.scale, background: a.background, fonts: a.fonts };
+    let opts = convert_with(Some(r), base);
+    spec.frames = a.frames.filter(|f| !f.is_empty());
+    if let Some(n) = a.frame_count {
+        spec.frame_count = n as usize;
+    }
+    if let Some(f) = a.fps {
+        spec.fps = if f.is_finite() && f > 0.0 { f.min(max_fps).max(1.0) } else { spec.fps };
+    }
+    spec.looping = a.loop_.unwrap_or(true);
+    AnimParams { opts, spec }
+}
+
+fn guarded<T>(what: &str, f: impl FnOnce() -> std::result::Result<T, String>) -> Result<T> {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)) {
+        Ok(Ok(v)) => Ok(v),
+        Ok(Err(e)) => Err(Error::from_reason(e)),
+        Err(_) => Err(Error::from_reason(format!("sumi: internal error while rendering {what}"))),
+    }
+}
+
+fn gif_guarded(html: &str, p: &AnimParams) -> Result<Vec<u8>> {
+    guarded("GIF", || crate::render_gif(html, &p.opts, &p.spec))
+}
+
+fn frames_guarded(html: &str, p: &AnimParams) -> Result<crate::RawFrames> {
+    guarded("frames", || crate::render_frames(html, &p.opts, &p.spec))
+}
+
+fn to_js_frames(r: crate::RawFrames) -> RawFrames {
+    RawFrames { width: r.width, height: r.height, fps: r.fps, frames: r.frames.into_iter().map(Buffer::from).collect() }
+}
+
+/// Renders an animated GIF (blocking). Max 1000px per side, 120 frames.
+#[napi(js_name = "renderGifSync")]
+pub fn render_gif_sync(html: String, options: Option<AnimationOptions>) -> Result<Buffer> {
+    let p = convert_anim(options, 50.0);
+    gif_guarded(&html, &p).map(Buffer::from)
+}
+
+pub struct GifTask {
+    html: String,
+    p: AnimParams,
+}
+
+impl Task for GifTask {
+    type Output = Vec<u8>;
+    type JsValue = Buffer;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        gif_guarded(&self.html, &self.p)
+    }
+
+    fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
+        Ok(Buffer::from(output))
+    }
+}
+
+/// Renders an animated GIF on the libuv threadpool.
+#[napi(js_name = "renderGif", ts_return_type = "Promise<Buffer>")]
+pub fn render_gif(html: String, options: Option<AnimationOptions>) -> AsyncTask<GifTask> {
+    AsyncTask::new(GifTask { html, p: convert_anim(options, 50.0) })
+}
+
+/// Renders raw RGBA frames (blocking), for piping to ffmpeg.
+#[napi(js_name = "renderFramesSync")]
+pub fn render_frames_sync(html: String, options: Option<AnimationOptions>) -> Result<RawFrames> {
+    let p = convert_anim(options, 240.0);
+    frames_guarded(&html, &p).map(to_js_frames)
+}
+
+pub struct FramesTask {
+    html: String,
+    p: AnimParams,
+}
+
+impl Task for FramesTask {
+    type Output = crate::RawFrames;
+    type JsValue = RawFrames;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        frames_guarded(&self.html, &self.p)
+    }
+
+    fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
+        Ok(to_js_frames(output))
+    }
+}
+
+/// Renders raw RGBA frames on the libuv threadpool.
+#[napi(js_name = "renderFrames", ts_return_type = "Promise<RawFrames>")]
+pub fn render_frames(html: String, options: Option<AnimationOptions>) -> AsyncTask<FramesTask> {
+    AsyncTask::new(FramesTask { html, p: convert_anim(options, 240.0) })
 }

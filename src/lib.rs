@@ -15,7 +15,9 @@
 //! Features: `bundled-font` (default, embeds Inter) and `node` (N-API bindings for the npm package).
 //! Without `bundled-font` pass your own fonts in [`Options::fonts`].
 
+pub mod anim;
 pub mod css;
+pub mod gifenc;
 pub mod gradient;
 pub mod html;
 pub mod img;
@@ -99,6 +101,147 @@ pub fn render_png(html_src: &str, opts: &Options) -> Result<Vec<u8>, String> {
         let pm = paint::render(&mut tree, eng, opts.scale).ok_or_else(|| "failed to allocate canvas".to_string())?;
         encode_png(pm).map_err(|e| e.to_string())
     })
+}
+
+/// How an animation is described: either explicit per-frame HTML or one templated document.
+#[derive(Clone, Debug)]
+pub struct AnimSpec {
+    /// Explicit HTML per frame (placeholders are still evaluated). Overrides `frame_count`.
+    pub frames: Option<Vec<String>>,
+    pub frame_count: usize,
+    pub fps: f64,
+    pub looping: bool,
+}
+
+impl Default for AnimSpec {
+    fn default() -> Self {
+        AnimSpec { frames: None, frame_count: 24, fps: 12.0, looping: true }
+    }
+}
+
+/// Raw RGBA (straight alpha) frames.
+pub struct RawFrames {
+    pub width: u32,
+    pub height: u32,
+    pub fps: f64,
+    pub frames: Vec<Vec<u8>>,
+}
+
+pub const GIF_MAX_SIDE: u32 = 1000;
+pub const GIF_MAX_FRAMES: usize = 120;
+pub const RAW_MAX_FRAMES: usize = 600;
+/// Upper bound for the raw frame set returned to JS.
+pub const RAW_MAX_BYTES: usize = 1 << 30;
+
+/// Renders every frame inside one text-engine session (the font database is built once) and hands each
+/// pixmap to `sink`. Frames whose filled html+css are identical to the previous frame are not re-rendered.
+fn render_each(
+    html_src: &str,
+    opts: &Options,
+    spec: &AnimSpec,
+    max_frames: usize,
+    mut sink: impl FnMut(usize, &tiny_skia::Pixmap) -> Result<(), String>,
+) -> Result<usize, String> {
+    let opts = opts.normalized();
+    let n = match &spec.frames {
+        Some(f) => {
+            if f.is_empty() || f.len() > max_frames {
+                return Err(format!("sumi: `frames` must contain 1..={max_frames} entries (got {})", f.len()));
+            }
+            f.len()
+        }
+        None => spec.frame_count.clamp(2, max_frames),
+    };
+    let fps = if spec.fps.is_finite() && spec.fps > 0.0 { spec.fps } else { 12.0 };
+    // Evaluate all templates first so a bad expression fails before any rendering work.
+    let mut filled: Vec<(String, String)> = Vec::with_capacity(n);
+    for i in 0..n {
+        let vars = anim::FrameVars::for_frame(i, n, fps);
+        let h = anim::fill_frame(spec.frames.as_ref().map_or(html_src, |f| f[i].as_str()), &vars)?;
+        let c = anim::fill_frame(&opts.css, &vars)?;
+        filled.push((h, c));
+    }
+    text::with_engine(&opts.fonts, |eng| {
+        let mut last: Option<tiny_skia::Pixmap> = None;
+        let mut size = (0, 0);
+        for i in 0..n {
+            let same = i > 0 && filled[i] == filled[i - 1];
+            if !same || last.is_none() {
+                let mut o = opts.clone();
+                o.css = filled[i].1.clone();
+                let mut tree = build(&filled[i].0, &o, eng);
+                if let Some(h) = o.height {
+                    tree.height = h;
+                }
+                tree.width = o.width;
+                let pm = paint::render(&mut tree, eng, o.scale).ok_or_else(|| "failed to allocate canvas".to_string())?;
+                if i == 0 {
+                    size = (pm.width(), pm.height());
+                } else if (pm.width(), pm.height()) != size {
+                    return Err(format!(
+                        "sumi: frame {i} is {}x{} but frame 0 is {}x{}; set `height` so every frame has the same size",
+                        pm.width(),
+                        pm.height(),
+                        size.0,
+                        size.1
+                    ));
+                }
+                last = Some(pm);
+            }
+            sink(i, last.as_ref().expect("rendered"))?;
+        }
+        Ok(n)
+    })
+}
+
+/// Renders an animated GIF. GIF has no alpha: frames are composited onto `background` (default white).
+pub fn render_gif(html_src: &str, opts: &Options, spec: &AnimSpec) -> Result<Vec<u8>, String> {
+    let mut opts = opts.clone();
+    if opts.background.is_none() {
+        opts.background = Some("#ffffff".into());
+    }
+    let delay = ((100.0 / spec.fps.clamp(1.0, 100.0)).round() as u16).max(1);
+    let mut writer: Option<gifenc::GifWriter> = None;
+    render_each(html_src, &opts, spec, GIF_MAX_FRAMES, |_, pm| {
+        let (w, h) = (pm.width(), pm.height());
+        if w > GIF_MAX_SIDE || h > GIF_MAX_SIDE {
+            return Err(format!("sumi: GIF output is limited to {GIF_MAX_SIDE}px per side (frame is {w}x{h}); reduce width/height/scale"));
+        }
+        if writer.is_none() {
+            writer = Some(gifenc::GifWriter::new(w, h, delay, spec.looping)?);
+        }
+        // Premultiplied RGBA over white: c + (255 - a).
+        let rgb: Vec<u8> = pm
+            .data()
+            .chunks_exact(4)
+            .flat_map(|p| {
+                let k = 255 - p[3];
+                [p[0].saturating_add(k), p[1].saturating_add(k), p[2].saturating_add(k)]
+            })
+            .collect();
+        writer.as_mut().expect("writer").push(rgb)
+    })?;
+    writer.ok_or_else(|| "sumi: no frames rendered".to_string())?.finish()
+}
+
+/// Renders raw RGBA frames (straight alpha, `width * height * 4` bytes each), e.g. for piping to ffmpeg.
+pub fn render_frames(html_src: &str, opts: &Options, spec: &AnimSpec) -> Result<RawFrames, String> {
+    let mut frames: Vec<Vec<u8>> = Vec::new();
+    let mut size = (0, 0);
+    let mut total = 0usize;
+    let mut prev_i = usize::MAX;
+    render_each(html_src, opts, spec, RAW_MAX_FRAMES, |i, pm| {
+        size = (pm.width(), pm.height());
+        total += pm.data().len();
+        if total > RAW_MAX_BYTES {
+            return Err("sumi: raw frames would exceed 1 GiB; lower the frame count, width/height or scale and render in chunks".into());
+        }
+        debug_assert!(prev_i == usize::MAX || prev_i + 1 == i);
+        prev_i = i;
+        frames.push(pm.clone().take_demultiplied());
+        Ok(())
+    })?;
+    Ok(RawFrames { width: size.0, height: size.1, fps: spec.fps, frames })
 }
 
 /// Computed box tree as JSON (absolute CSS px coordinates). Useful for tests and debugging.

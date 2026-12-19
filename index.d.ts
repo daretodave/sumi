@@ -9,6 +9,34 @@
  */
 export declare const __napiBindingTarget: 'native' | 'wasm32-wasi' | 'wasm32-wasip1'
 
+/**
+ * Options for `renderGif` / `renderFrames`: everything `render` accepts plus the animation fields.
+ * Per-frame placeholders `{{ expr }}` (variables `t i n s pi`, functions `sin cos abs round floor ceil sqrt
+ * min max`) are evaluated in both `html` and `css`.
+ */
+export interface AnimationOptions {
+  /** Extra CSS, applied after `<style>` blocks in the HTML (may contain `{{ }}` placeholders). */
+  css?: string
+  /** Output width in CSS px (default 600). */
+  width?: number
+  /** Output height in CSS px; omit for auto height (must then be identical for every frame). */
+  height?: number
+  /** Pixel ratio (default 1, clamped to 0.25..4). */
+  scale?: number
+  /** Background color. GIF has no alpha, so the default there is white; `renderFrames` defaults to transparent. */
+  background?: string
+  /** Extra fonts. Inter 400/700 (+italic) is bundled. */
+  fonts?: Array<FontOption>
+  /** Explicit HTML per frame (GIF: 1..=120 entries, frames: 1..=600). Overrides `html` and `frameCount`. */
+  frames?: Array<string>
+  /** Frames to render from the templated `html` (default 24; GIF 2..=120, frames 2..=600). */
+  frameCount?: number
+  /** Frames per second (default 12; GIF 1..=50, frames 1..=240). */
+  fps?: number
+  /** GIF only: loop forever (default true). */
+  loop?: boolean
+}
+
 export interface FontOption {
   /** CSS family name this face is registered under. */
   name: string
@@ -23,8 +51,29 @@ export interface FontOption {
 /** Computes the box tree (absolute CSS px) and returns it as a plain object. */
 export declare function layout(html: string, options?: RenderOptions | undefined | null): any
 
+/** Raw RGBA frames, ready to pipe to ffmpeg (`-f rawvideo -pix_fmt rgba`). */
+export interface RawFrames {
+  width: number
+  height: number
+  fps: number
+  /** One `width * height * 4` byte RGBA (straight alpha) buffer per frame. */
+  frames: Array<Buffer>
+}
+
 /** Renders HTML+CSS to a PNG buffer on the libuv threadpool. */
 export declare function render(html: string, options?: RenderOptions | undefined | null): Promise<Buffer>
+
+/** Renders raw RGBA frames on the libuv threadpool. */
+export declare function renderFrames(html: string, options?: AnimationOptions | undefined | null): Promise<RawFrames>
+
+/** Renders raw RGBA frames (blocking), for piping to ffmpeg. */
+export declare function renderFramesSync(html: string, options?: AnimationOptions | undefined | null): RawFrames
+
+/** Renders an animated GIF on the libuv threadpool. */
+export declare function renderGif(html: string, options?: AnimationOptions | undefined | null): Promise<Buffer>
+
+/** Renders an animated GIF (blocking). Max 1000px per side, 120 frames. */
+export declare function renderGifSync(html: string, options?: AnimationOptions | undefined | null): Buffer
 
 export interface RenderOptions {
   /** Extra CSS, applied after `<style>` blocks in the HTML. */
