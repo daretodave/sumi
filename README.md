@@ -58,7 +58,7 @@ import { writeFileSync } from 'node:fs'
 writeFileSync('card.png', await render('<h1 style="color:tomato">Hello</h1>', { width: 1200, height: 630 }))
 ```
 
-Prebuilt binaries ship for Windows x64, Linux x64 (glibc), macOS arm64 and macOS x64 (more targets are on the roadmap). Anywhere else, or to hack on it, build from source.
+Prebuilt binaries ship for Windows x64, Linux x64 and arm64 (glibc), macOS arm64 and macOS x64 (attached to every [release](https://github.com/daretodave/sumi/releases)). Anywhere else, or to hack on it, build from source.
 
 ## Build from source
 

@@ -1,22 +1,24 @@
 name: release
-# Tag a version (git tag v0.1.0 && git push --tags) to build prebuilt binaries for every platform and publish to npm.
-# Needs the repo secret NPM_TOKEN (an npm automation token with publish rights to the @davidkit scope).
+# git tag v0.1.0 && git push --tags
+#   -> builds native binaries for 5 platforms, tests them, and creates a GitHub Release with the .node files attached.
+#   -> publishes to npm ONLY if the repo variable PUBLISH_NPM is "true" and the secret NPM_TOKEN is set.
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
 permissions:
   contents: read
-  id-token: write
 jobs:
   build:
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { os: windows-latest, target: x86_64-pc-windows-msvc }
-          - { os: ubuntu-latest, target: x86_64-unknown-linux-gnu }
-          - { os: macos-latest, target: aarch64-apple-darwin }
-          - { os: macos-13, target: x86_64-apple-darwin }
+          - { os: windows-latest,   target: x86_64-pc-windows-msvc,     test: true }
+          - { os: ubuntu-latest,    target: x86_64-unknown-linux-gnu,   test: true }
+          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu,  test: true }
+          - { os: macos-latest,     target: aarch64-apple-darwin,       test: true }
+          - { os: macos-latest,     target: x86_64-apple-darwin,        test: false }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -25,25 +27,50 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with: { targets: '${{ matrix.target }}' }
       - uses: Swatinem/rust-cache@v2
+        with: { key: '${{ matrix.target }}' }
       - run: npm ci
       - run: npx napi build --platform --release --target ${{ matrix.target }}
       - run: npm test
-        if: matrix.target == 'x86_64-pc-windows-msvc' || matrix.target == 'x86_64-unknown-linux-gnu' || matrix.target == 'aarch64-apple-darwin'
+        if: ${{ matrix.test }}
       - uses: actions/upload-artifact@v4
         with:
           name: bindings-${{ matrix.target }}
           path: '*.node'
           if-no-files-found: error
-  publish:
+
+  release:
     needs: build
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { path: artifacts, pattern: 'bindings-*' }
+      - name: Create GitHub Release with native binaries
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -R artifacts
+          gh release create "${GITHUB_REF_NAME}" artifacts/*/*.node \
+            --title "Sumi ${GITHUB_REF_NAME}" \
+            --notes-file .github/release-notes.md --generate-notes
+
+  publish:
+    needs: build
+    if: ${{ vars.PUBLISH_NPM == 'true' && startsWith(github.ref, 'refs/tags/v') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22, registry-url: 'https://registry.npmjs.org' }
       - run: npm ci
       - uses: actions/download-artifact@v4
-        with: { path: artifacts }
+        with: { path: artifacts, pattern: 'bindings-*' }
       - run: npx napi create-npm-dirs
       - run: npx napi artifacts
       - run: npx napi prepublish -t npm --no-gh-release
