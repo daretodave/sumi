@@ -10,7 +10,7 @@
 </p>
 <p align="center">
   <img alt="warm render" src="https://img.shields.io/badge/render-11%20ms%20per%20OG%20card-34d399">
-  <img alt="vs satori" src="https://img.shields.io/badge/vs%20Satori%2Bresvg-14%C3%97%20faster-7c3aed">
+  <img alt="14x faster than a JS SVG pipeline" src="https://img.shields.io/badge/vs%20a%20JS%20SVG%20pipeline-14%C3%97%20faster-7c3aed">
   <img alt="cold start" src="https://img.shields.io/badge/cold%20start-15%20ms-ff7a59">
   <img alt="memory" src="https://img.shields.io/badge/memory-76%20MB%20(5%C3%97%20less)-0ea5e9">
 </p>
@@ -22,19 +22,19 @@
 
 > **Measured, not marketed.** 1200×630 OG card, Windows 11 x64, Node 24, release build, 50 warm iterations (`node scripts/bench.mjs`):
 >
-> | | Satori + resvg | **Sumi** | |
+> | | JS SVG pipeline | **Sumi** | |
 > |---|---|---|---|
 > | warm median | 155.9 ms | **10.9 ms** | **14× faster** |
 > | warm p95 | 234.8 ms | **11.5 ms** | |
 > | cold (import + first render) | 421 ms | **15 ms** | **28× faster** |
 > | RSS after run | 385 MB | **76 MB** | **5× less** |
 >
-> Satori's numbers swing between runs on this machine (153–204 ms warm median across runs); Sumi's stay at 11–12 ms. One machine, so treat the ratios as indicative and run the benchmark yourself.
+> The JS pipeline's numbers swing between runs on this machine (153–204 ms warm median across runs); Sumi's stay at 11–12 ms. One machine, so treat the ratios as indicative and run the benchmark yourself.
 
 # Sumi
 
 **HTML + CSS subset straight to PNG, in one native call.** A Rust + napi-rs Node module meant as a faster,
-dependency-light replacement for Satori + resvg.
+dependency-light alternative to JS SVG pipelines.
 
 ```
 HTML+CSS --parse--> DOM --cascade--> styles --Taffy--> boxes --paint (tiny-skia)--> PNG Buffer
@@ -45,7 +45,7 @@ video frames come from the same renderer: `renderGif()` / `renderFrames()` (see 
 
 ## Why
 
-Satori emits SVG strings that resvg then rasterizes, with layout in WASM and shaping in another layer. Sumi does
+A typical JS pipeline emits an SVG string that a separate rasterizer then paints, with layout in WASM and shaping in another layer. Sumi does
 parse -> cascade -> Taffy flexbox layout -> cosmic-text shaping -> tiny-skia painting -> PNG inside a single native
 function. On the OG-card workload this is roughly 15x faster warm and 25-30x faster cold with ~5x less memory
 (numbers below).
@@ -105,7 +105,6 @@ npm install
 npx napi build --platform --release --features node   # produces index.js, index.d.ts and sumi.<platform>.node
 npm test                              # node:test corpus (renders to out/)
 cargo test                            # unit tests + the doc example
-node scripts/compare.mjs              # fidelity vs the existing Satori pipeline -> out/compare/
 node scripts/bench.mjs                # benchmark vs the existing pipeline
 node scripts/bench-gif.mjs            # animated GIF benchmark vs the JS GIF path
 ```
@@ -227,21 +226,21 @@ Use `-c:v libvpx-vp9 out.webm` for WebM. `yuv420p` needs even dimensions; set `-
 `node scripts/bench-gif.mjs` renders the same scene (a rotating, growing gradient card with text and a box-shadow on a
 gradient stage; `{{ }}` templated) through each engine, each in its own child process; "total" is the median of 5 warm
 runs, "cold" is module import + the first GIF. The JS path is `htmlcsstoimage-free/lib/render.js`
-`renderImage({format: 'gif'})` (Satori -> SVG -> resvg -> gifenc, one frame at a time). Windows 11 x64, Node 24.18,
+`renderImage({format: 'gif'})` (JS layout -> SVG -> rasterizer -> GIF encoder, one frame at a time). Windows 11 x64, Node 24.18,
 release build, **a busy machine** (other builds/servers were running):
 
 | size | frames | engine | total (ms) | ms / frame | output | vs JS | cold (ms) | RSS (MB) |
 |---|---|---|---|---|---|---|---|---|
-| 600x340 | 24 | satori+resvg+gifenc (JS) | 7937 | 330.7 | 221 KB | 1x | 13605 | 459 |
+| 600x340 | 24 | JS SVG pipeline + gif encoder | 7937 | 330.7 | 221 KB | 1x | 13605 | 459 |
 | 600x340 | 24 | sumi renderGifSync | 249 | 10.4 | 290 KB | 31.9x faster | 259 | 56 |
 | 600x340 | 24 | sumi renderFramesSync (raw RGBA) | 181 | 7.5 | 19 MB raw | 43.9x faster | 214 | 170 |
-| 600x340 | 60 | satori+resvg+gifenc (JS) | 24394 | 406.6 | 555 KB | 1x | 29343 | 951 |
+| 600x340 | 60 | JS SVG pipeline + gif encoder | 24394 | 406.6 | 555 KB | 1x | 29343 | 951 |
 | 600x340 | 60 | sumi renderGifSync | 396 | 6.6 | 784 KB | 61.6x faster | 467 | 60 |
 | 600x340 | 60 | sumi renderFramesSync (raw RGBA) | 305 | 5.1 | 47 MB raw | 79.9x faster | 298 | 340 |
-| 1000x560 | 24 | satori+resvg+gifenc (JS) | 5771 | 240.5 | 375 KB | 1x | 6490 | 919 |
+| 1000x560 | 24 | JS SVG pipeline + gif encoder | 5771 | 240.5 | 375 KB | 1x | 6490 | 919 |
 | 1000x560 | 24 | sumi renderGifSync | 371 | 15.4 | 481 KB | 15.6x faster | 390 | 58 |
 | 1000x560 | 24 | sumi renderFramesSync (raw RGBA) | 262 | 10.9 | 51 MB raw | 22.0x faster | 273 | 363 |
-| 1000x560 | 60 | satori+resvg+gifenc (JS) | 13193 | 219.9 | 944 KB | 1x | 14281 | 2058 |
+| 1000x560 | 60 | JS SVG pipeline + gif encoder | 13193 | 219.9 | 944 KB | 1x | 14281 | 2058 |
 | 1000x560 | 60 | sumi renderGifSync | 720 | 12.0 | 1319 KB | 18.3x faster | 739 | 62 |
 | 1000x560 | 60 | sumi renderFramesSync (raw RGBA) | 549 | 9.1 | 128 MB raw | 24.0x faster | 549 | 824 |
 
@@ -257,13 +256,13 @@ longer LZW runs); Sumi keeps finer palettes and the frame-delta trick only helps
 (a flat UI with one small moving element produces very small files: a 60px dot sliding across a 600x340 stage is 14 KB for 24 frames). Neither encoder dithers.
 
 
-## Behavior (Satori-compatible defaults)
+## Behavior (defaults)
 
 - `div/section/article/header/footer/main/nav/aside/ul/ol/li/p/h1-h6/blockquote/figure/body` are `display:flex;
   flex-direction:column` unless the element holds only inline content (text, `span b strong i em u a code small mark
   s br ...`): then it is a text container with inline runs and wrapping. An explicit `display:flex` (or any flex
   container property such as `flex-direction`/`gap`/`align-items`) makes children flex items.
-- `box-sizing` is `content-box` and `flex-shrink` is 1, as in CSS (verified: Satori behaves the same).
+- `box-sizing` is `content-box` and `flex-shrink` is 1, as in CSS.
 - UA styles: h1-h6 32/24/19/16/13/11px bold with browser margins, `p` margin 16px 0, `ul/ol` padding-left 24px,
   b/strong bold, i/em italic, u/a underline. No list markers are drawn.
 - Inheritable: color, font-*, line-height, letter-spacing, text-align, text-transform, text-decoration (propagates),
@@ -305,7 +304,7 @@ longer LZW runs); Sumi keeps finer palettes and the frame-delta trick only helps
 `src/`: `html.rs` tokenizer/tree builder, `css.rs` values + stylesheet/selectors, `style.rs` cascade and computed
 style, `layout.rs` box tree + Taffy, `text.rs` fonts/shaping/line layout, `paint.rs` rasterizer, `gradient.rs`,
 `shadow.rs` (shadow parsing + box-blur), `img.rs` (data-URI decode), `anim.rs` (frame-template expression parser), `gifenc.rs` (GIF encoder), `node.rs` (napi bindings, feature `node`).
-Text is drawn as vector outlines (like resvg does), so it scales and transforms exactly.
+Text is drawn as vector outlines, so it scales and transforms exactly.
 
 ### Crates
 
@@ -325,13 +324,11 @@ HTML tokenizer, CSS parser, cascade, shadows and gradients are written from scra
 ## Clean-room statement
 
 Sumi is MIT-licensed and independently written from the CSS specifications and the docs of the crates above.
-Satori (vercel/satori, MPL-2.0) is only used as a black-box reference: its public behavior and API were observed
-by running it; none of its source was copied or translated. Bundled font: Inter (SIL OFL 1.1, `fonts/OFL.txt`).
+No third-party renderer source was copied, translated or adapted: behavior was checked against observable output only. Bundled font: Inter (SIL OFL 1.1, `fonts/OFL.txt`).
 
-## Fidelity vs the existing pipeline
+## Fidelity vs a reference JS pipeline
 
-`node scripts/compare.mjs` renders every corpus case with `htmlcsstoimage-free/lib/render.js` (Satori + resvg) and
-Sumi, flattens onto white and runs `pixelmatch` (threshold 0.1). Side-by-side/diff PNGs go to `out/compare/`.
+Every corpus case is rendered by a reference JS SVG pipeline and by Sumi, flattened onto white and compared with `pixelmatch` (threshold 0.1).
 Measured on this machine (percentage of mismatched pixels; AA-ignored / AA-counted):
 
 | case | mismatch | notes |
@@ -364,9 +361,9 @@ subsequent renders (Windows 11, Node 24.18, release build, 1200x630 output):
 
 | case | engine | cold (ms) | warm median (ms) | warm p95 (ms) | RSS after (MB) |
 |---|---|---|---|---|---|
-| tpl-og-card | satori+resvg | 559 | 203.98 | 302.92 | 355 |
+| tpl-og-card | JS SVG pipeline | 559 | 203.98 | 302.92 | 355 |
 | tpl-og-card | sumi | 15 | 11.34 | 13.20 | 76 |
-| text-heavy | satori+resvg | 458 | 167.54 | 183.77 | 454 |
+| text-heavy | JS SVG pipeline | 458 | 167.54 | 183.77 | 454 |
 | text-heavy | sumi | 17 | 12.26 | 13.31 | 83 |
 
 The reference's warm numbers vary noticeably between runs on this machine (a previous run measured 153 ms median

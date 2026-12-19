@@ -1,4 +1,4 @@
-// Fidelity comparison: Sumi vs the existing Satori + resvg pipeline (htmlcsstoimage-free/lib/render.js).
+// Fidelity comparison: Sumi vs a reference JS SVG pipeline.
 //   node scripts/compare.mjs [--ref Z:/htmlcsstoimage-free] [caseName ...]
 // Writes out/compare/<case>.png (sumi | reference | diff) and out/compare/report.md.
 import { createRequire } from 'node:module';

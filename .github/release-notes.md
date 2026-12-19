@@ -2,9 +2,9 @@
 
 One native call: HTML parse → CSS cascade → Taffy layout → cosmic-text shaping → tiny-skia paint → PNG. No browser, no WASM, no SVG detour.
 
-**Measured** (1200×630 OG card, Windows x64, Node 24, 50 warm iterations vs Satori + resvg):
+**Measured** (1200×630 OG card, Windows x64, Node 24, 50 warm iterations vs a JS SVG pipeline):
 
-| | Satori + resvg | Sumi |
+| | JS SVG pipeline | Sumi |
 |---|---|---|
 | warm median | 155.9 ms | **10.9 ms** (14× faster) |
 | cold start | 421 ms | **15 ms** (28× faster) |

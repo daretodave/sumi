@@ -1,5 +1,5 @@
 // Benchmark animated GIF rendering: Sumi (renderGifSync / renderFramesSync) vs the JS pipeline
-// (Satori + resvg + gifenc via htmlcsstoimage-free/lib/render.js `format: 'gif'`).
+// (a JS SVG pipeline + gif encoder as the reference).
 // Each engine/size/frame-count runs in its own child process: cold = import + first GIF, then N warm GIFs.
 //   node scripts/bench-gif.mjs [--iters 5] [--ref Z:/htmlcsstoimage-free]
 import { spawnSync } from 'node:child_process';
@@ -47,7 +47,7 @@ const median = (a) => [...a].sort((x, y) => x - y)[Math.floor(a.length / 2)];
 const rows = [];
 for (const [W, H] of [[600, 340], [1000, 560]]) {
   for (const N of [24, 60]) {
-    for (const [engine, mode, label] of [['ref', 'gif', 'satori+resvg+gifenc (JS)'], ['sumi', 'gif', 'sumi renderGifSync'], ['sumi', 'raw', 'sumi renderFramesSync (raw RGBA)']]) {
+    for (const [engine, mode, label] of [['ref', 'gif', 'JS SVG pipeline + gif encoder'], ['sumi', 'gif', 'sumi renderGifSync'], ['sumi', 'raw', 'sumi renderFramesSync (raw RGBA)']]) {
       const r = spawnSync(process.execPath, [fileURLToPath(import.meta.url), '--child', engine, W, H, N, mode, '--iters', ITERS, '--ref', REF_DIR], { encoding: 'utf8', maxBuffer: 1 << 26 });
       const line = r.stdout.trim().split('\n').filter((l) => l.startsWith('{')).pop();
       if (!line) { console.error(r.stderr); throw new Error('child failed'); }
@@ -56,8 +56,8 @@ for (const [W, H] of [[600, 340], [1000, 560]]) {
     }
   }
 }
-const ref = (r) => rows.find((x) => x.size === r.size && x.N === r.N && x.mode === 'gif' && x.label.startsWith('satori'));
+const ref = (r) => rows.find((x) => x.size === r.size && x.N === r.N && x.mode === 'gif' && x.label.startsWith('JS SVG'));
 const md = ['| size | frames | engine | total (ms) | ms / frame | output | vs JS | cold (ms) | RSS (MB) |', '|---|---|---|---|---|---|---|---|---|',
-  ...rows.map((r) => `| ${r.size} | ${r.N} | ${r.label} | ${r.med.toFixed(0)} | ${(r.med / r.N).toFixed(1)} | ${r.mode === 'raw' ? (r.bytes / 1048576).toFixed(0) + ' MB raw' : (r.bytes / 1024).toFixed(0) + ' KB'} | ${r.label.startsWith('satori') ? '1x' : (ref(r).med / r.med).toFixed(1) + 'x faster'} | ${r.cold.toFixed(0)} | ${r.rss.toFixed(0)} |`)].join('\n');
+  ...rows.map((r) => `| ${r.size} | ${r.N} | ${r.label} | ${r.med.toFixed(0)} | ${(r.med / r.N).toFixed(1)} | ${r.mode === 'raw' ? (r.bytes / 1048576).toFixed(0) + ' MB raw' : (r.bytes / 1024).toFixed(0) + ' KB'} | ${r.label.startsWith('JS SVG') ? '1x' : (ref(r).med / r.med).toFixed(1) + 'x faster'} | ${r.cold.toFixed(0)} | ${r.rss.toFixed(0)} |`)].join('\n');
 console.log(`warm iterations: ${ITERS}, node ${process.version}, median of warm runs\n`);
 console.log(md);
