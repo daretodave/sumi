@@ -59,7 +59,7 @@ jobs:
 
   publish:
     needs: build
-    if: ${{ vars.PUBLISH_NPM == 'true' && startsWith(github.ref, 'refs/tags/v') }}
+    if: ${{ vars.PUBLISH_NPM == 'true' && (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
