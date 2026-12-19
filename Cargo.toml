@@ -1,7 +1,17 @@
 [package]
-name = "sumi"
+name = "sumi-render"
 version = "0.1.0"
 edition = "2024"
+rust-version = "1.85"
+description = "Native HTML + CSS subset to PNG renderer: Taffy flexbox layout, cosmic-text shaping, tiny-skia painting. No browser, no WASM."
+license = "MIT"
+repository = "https://github.com/daretodave/sumi"
+homepage = "https://github.com/daretodave/sumi"
+documentation = "https://docs.rs/sumi-render"
+readme = "README.md"
+keywords = ["html", "css", "png", "og-image", "renderer"]
+categories = ["rendering", "multimedia::images"]
+include = ["/src/**/*", "/fonts/**/*", "/build.rs", "/Cargo.toml", "/README.md", "/LICENSE"]
 
 [dependencies]
 cosmic-text = { version = "0.19.0", default-features = false, features = ["std", "swash"] }
@@ -18,13 +28,15 @@ tiny-skia = "0.12.0"
 napi-build = "2.7.0"
 
 [lib]
+# The Rust library keeps the short name `sumi` (use sumi::render_png) even though the crate is `sumi-render`.
+name = "sumi"
 crate-type = ["cdylib", "rlib"]
 
 [features]
-default = ["bundled-font", "node"]
+default = ["bundled-font"]
 # Embed Inter 400/700 (+italics) so rendering works with zero configuration.
 bundled-font = []
-# N-API bindings. Disable for `cargo test` (the test binary cannot link against node's symbols on Windows).
+# N-API bindings for the npm package (@davidkit/sumi). Off by default so Rust users do not pull in napi.
 node = ["dep:napi", "dep:napi-derive"]
 
 [profile.release]

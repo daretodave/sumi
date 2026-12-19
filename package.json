@@ -25,10 +25,10 @@
     ]
   },
   "scripts": {
-    "build": "napi build --platform --release",
-    "build:debug": "napi build --platform",
+    "build": "napi build --platform --release --features node",
+    "build:debug": "napi build --platform --features node",
     "test": "node --test test/*.test.mjs",
-    "test:rust": "cargo test --no-default-features --features bundled-font",
+    "test:rust": "cargo test",
     "compare": "node scripts/compare.mjs",
     "bench": "node scripts/bench.mjs",
     "artifacts": "napi artifacts",

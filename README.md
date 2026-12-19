@@ -60,21 +60,52 @@ writeFileSync('card.png', await render('<h1 style="color:tomato">Hello</h1>', { 
 
 Prebuilt binaries ship for Windows x64, Linux x64 and arm64 (glibc), macOS arm64 and macOS x64 (attached to every [release](https://github.com/daretodave/sumi/releases)). Anywhere else, or to hack on it, build from source.
 
+## Rust (cargo)
+
+Sumi is also a plain Rust library, published on [crates.io](https://crates.io/crates/sumi-render) as **`sumi-render`** (the library itself is named `sumi`, so you write `use sumi::...`).
+
+```bash
+cargo add sumi-render
+```
+
+```rust
+use sumi::{render_png, Options};
+
+fn main() {
+    let html = r#"<div style="display:flex;padding:48px;background:linear-gradient(135deg,#ff7a59,#7c3aed);color:#fff">
+        <h1 style="font-size:64px">Hello from Rust</h1></div>"#;
+    let png: Vec<u8> = render_png(html, &Options { width: 1200.0, height: Some(630.0), ..Default::default() }).unwrap();
+    std::fs::write("card.png", png).unwrap();
+}
+```
+
+`Options` has `css`, `width`, `height` (`None` = auto), `scale`, `background` and `fonts`. There is also `layout_json(html, &opts)` to inspect the computed box tree. API docs: [docs.rs/sumi-render](https://docs.rs/sumi-render).
+
+| Cargo feature | Default | What it does |
+|---|---|---|
+| `bundled-font` | yes | Embeds Inter (regular, bold and italics, about 1.3 MB) so text works with zero setup |
+| `node` | no | N-API bindings. Only needed to build the npm package yourself |
+
+A **fontless build** is one flag away, which saves about 1.3 MB of binary. You then pass your own fonts through `Options::fonts`:
+
+```toml
+sumi-render = { version = "0.1", default-features = false }
+```
+
 ## Build from source
 
 Requires Node >= 18 and a Rust toolchain (MSVC build tools on Windows):
 
 ```bash
 npm install
-npx napi build --platform --release   # produces index.js, index.d.ts and sumi.<platform>.node
+npx napi build --platform --release --features node   # produces index.js, index.d.ts and sumi.<platform>.node
 npm test                              # node:test corpus (renders to out/)
-npm run test:rust                     # cargo unit tests (parser, CSS, colors, gradients, ...)
+cargo test                            # unit tests + the doc example
 node scripts/compare.mjs              # fidelity vs the existing Satori pipeline -> out/compare/
 node scripts/bench.mjs                # benchmark vs the existing pipeline
 ```
 
-> `cargo test` needs `--no-default-features --features bundled-font`: the `node` feature links N-API symbols that only
-> exist inside a Node process.
+> The `node` feature (N-API bindings) is opt-in, so plain `cargo build` / `cargo test` work as for any Rust crate. `npm run build` enables it.
 
 ## Usage
 

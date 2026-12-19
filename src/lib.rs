@@ -2,6 +2,18 @@
 //!
 //! Pipeline: `html` (parse) -> `css` (stylesheets) -> `style` (cascade) -> `layout` (Taffy flexbox,
 //! `text` measure callback) -> `paint` (tiny-skia) -> PNG.
+//!
+//! ```
+//! let png = sumi::render_png(
+//!     "<h1 style=\"color:tomato\">Hello</h1>",
+//!     &sumi::Options { width: 400.0, height: Some(120.0), ..Default::default() },
+//! )
+//! .unwrap();
+//! assert_eq!(&png[..4], b"\x89PNG");
+//! ```
+//!
+//! Features: `bundled-font` (default, embeds Inter) and `node` (N-API bindings for the npm package).
+//! Without `bundled-font` pass your own fonts in [`Options::fonts`].
 
 pub mod css;
 pub mod gradient;

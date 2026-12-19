@@ -21,8 +21,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: npm ci
       - name: Rust unit tests
-        run: cargo test --no-default-features --features bundled-font
+        run: cargo test
       - name: Build native module
-        run: npx napi build --platform --release
+        run: npx napi build --platform --release --features node
       - name: Node tests
         run: npm test
