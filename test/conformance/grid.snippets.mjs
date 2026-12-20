@@ -1,0 +1,38 @@
+const cells = (n, extra = '') => Array.from({ length: n }, (_, i) => `<div class="i i${i + 1}" style="${extra}"></div>`).join('');
+const COL = ['#7c3aed', '#ff7a59', '#10b981', '#3b82f6', '#f59e0b', '#ef4444', '#6366f1', '#14b8a6'];
+const colors = COL.map((c, i) => `.i${i + 1}{background:${c}}`).join('');
+const g = (name, gcss, html, extra = "", size = {}) => ({ name: "grid-" + name, width: 300, height: 200, ...size, html: `<div class="g">${html}</div>`, css: `html,body{background:#fff}.g{display:grid;${gcss}}${colors}${extra}` });
+export default [
+  g('cols-px-fr', 'grid-template-columns:80px 1fr 2fr;gap:8px;padding:10px;height:100%;box-sizing:border-box', cells(6)),
+  g('repeat3', 'grid-template-columns:repeat(3,1fr);gap:10px;padding:10px', cells(6, 'height:40px')),
+  g('rows-cols', 'grid-template-columns:100px 1fr;grid-template-rows:60px 1fr;height:100%', cells(4)),
+  g('percent', 'grid-template-columns:30% 70%;grid-template-rows:50% 50%;height:100%', cells(4)),
+  g('autofill', 'grid-template-columns:repeat(auto-fill,minmax(70px,1fr));gap:6px;padding:6px', cells(7, 'height:40px')),
+  g('autofit', 'grid-template-columns:repeat(auto-fit,minmax(70px,1fr));gap:6px;padding:6px', cells(2, 'height:40px')),
+  g('minmax', 'grid-template-columns:minmax(50px,100px) minmax(100px,1fr);height:100%', cells(2)),
+  g('auto-content', 'grid-template-columns:auto 1fr auto;gap:5px', '<div class="i i1" style="width:50px;height:30px"></div><div class="i i2" style="height:30px"></div><div class="i i3" style="width:20px;height:30px"></div>'),
+  g('fit-content', 'grid-template-columns:fit-content(60px) 1fr', '<div class="i i1" style="width:200px;height:40px"></div><div class="i i2" style="height:40px"></div>'),
+  g('areas', `grid-template-areas:"h h" "s m" "f f";grid-template-columns:80px 1fr;grid-template-rows:40px 1fr 30px;gap:6px;height:100%`,
+    '<div class="i i1" style="grid-area:h"></div><div class="i i2" style="grid-area:s"></div><div class="i i3" style="grid-area:m"></div><div class="i i4" style="grid-area:f"></div>'),
+  g('span', 'grid-template-columns:repeat(4,1fr);grid-auto-rows:40px;gap:6px', '<div class="i i1" style="grid-column:span 2"></div><div class="i i2"></div><div class="i i3"></div><div class="i i4" style="grid-column:1 / 4"></div><div class="i i5"></div>'),
+  g('line-numbers', 'grid-template-columns:repeat(4,1fr);grid-template-rows:repeat(3,50px)', '<div class="i i1" style="grid-column:2 / 4;grid-row:1 / 3"></div><div class="i i2" style="grid-column-start:1;grid-column-end:2;grid-row:3"></div><div class="i i3" style="grid-column:-2 / -1;grid-row:2 / span 2"></div>'),
+  g('flow-column', 'grid-template-rows:repeat(2,50px);grid-auto-flow:column;grid-auto-columns:60px;gap:4px', cells(5)),
+  g('flow-dense', 'grid-template-columns:repeat(3,1fr);grid-auto-rows:40px;grid-auto-flow:row dense;gap:4px', '<div class="i i1" style="grid-column:span 2"></div><div class="i i2" style="grid-column:span 2"></div><div class="i i3"></div><div class="i i4"></div>'),
+  g('auto-rows', 'grid-template-columns:1fr 1fr;grid-auto-rows:minmax(30px,auto);gap:5px', cells(5)),
+  g('gap-rc', 'grid-template-columns:repeat(3,1fr);row-gap:20px;column-gap:4px', cells(6, 'height:30px')),
+  g('justify-align-items', 'grid-template-columns:1fr 1fr;grid-template-rows:80px 80px;justify-items:center;align-items:end', cells(4, 'width:40px;height:30px')),
+  g('place-items', 'grid-template-columns:1fr 1fr;grid-template-rows:80px 80px;place-items:center', cells(4, 'width:40px;height:30px')),
+  g('self', 'grid-template-columns:1fr 1fr;grid-template-rows:80px 80px', '<div class="i i1" style="width:40px;height:30px;justify-self:end;align-self:center"></div><div class="i i2" style="place-self:center start;width:40px;height:30px"></div><div class="i i3"></div>'),
+  g('place-content', 'grid-template-columns:50px 50px;grid-template-rows:40px 40px;place-content:center;height:100%', cells(4)),
+  g('justify-content-between', 'grid-template-columns:50px 50px 50px;justify-content:space-between;grid-template-rows:40px', cells(3)),
+  g('order', 'grid-template-columns:repeat(3,1fr);grid-auto-rows:40px', '<div class="i i1" style="order:3"></div><div class="i i2" style="order:1"></div><div class="i i3" style="order:2"></div>'),
+  g('abs-child', 'grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;height:100%;position:relative', cells(2) + '<div class="i i5" style="position:absolute;width:30px;height:30px;right:10px;bottom:10px"></div>'),
+  g('abs-in-area', 'grid-template-columns:100px 100px;grid-template-rows:60px 60px;position:relative', cells(1) + '<div class="i i5" style="position:absolute;grid-column:2;grid-row:2;top:0;left:0;width:20px;height:20px"></div>'),
+  g('nested', 'grid-template-columns:1fr 1fr;gap:8px;padding:8px;height:100%;box-sizing:border-box', '<div class="i i1" style="display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:4px"><div style="background:#fff;height:20px"></div><div style="background:#000;height:20px"></div></div><div class="i i2"></div>'),
+  g('shorthand-template', 'grid-template:60px 1fr / 100px 1fr;height:100%', cells(4)),
+  g('shorthand-template-areas', 'grid-template:"a a" 40px "b c" 1fr / 1fr 2fr;height:100%', '<div class="i i1" style="grid-area:a"></div><div class="i i2" style="grid-area:b"></div><div class="i i3" style="grid-area:c"></div>'),
+  g('shorthand-grid-autoflow', 'grid:auto-flow 40px / 1fr 1fr;gap:4px', cells(5)),
+  g('named-lines', 'grid-template-columns:[a] 80px [b] 1fr [c];grid-template-rows:50px 50px', '<div class="i i1" style="grid-column:b / c"></div><div class="i i2" style="grid-column:a / b"></div>'),
+  g('aspect-minheight', 'grid-template-columns:1fr 1fr;gap:6px;padding:6px', '<div class="i i1" style="aspect-ratio:1/1"></div><div class="i i2" style="min-height:80px"></div>'),
+  g('og-card', 'grid-template-columns:1fr 120px;grid-template-rows:auto 1fr auto;gap:10px;padding:16px;height:100%;box-sizing:border-box;background:#111', '<div class="i i1" style="grid-column:1 / -1;height:30px"></div><div class="i i2"></div><div class="i i3" style="grid-row:2 / 4;grid-column:2"></div><div class="i i4" style="height:24px"></div>'),
+];
