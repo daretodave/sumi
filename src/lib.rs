@@ -25,6 +25,8 @@ pub mod layout;
 pub mod paint;
 pub mod shadow;
 pub mod style;
+pub mod svg; // svg: inline <svg> / data-URI svg renderer
+pub mod svg_path;
 pub mod text;
 
 #[cfg(feature = "node")]
@@ -78,6 +80,7 @@ fn build(html_src: &str, opts: &Options, eng: &mut text::TextEngine) -> layout::
     }
     css_src.push_str(&opts.css);
     let sheet = css::parse_stylesheet(&css_src);
+    svg::set_outer_sheet(&dom, &sheet); // svg: page CSS applies to inline <svg> descendants
     let root_style = style::Style { font_family: Rc::new(vec![eng.default_family.clone()]), ..style::Style::default() };
     let cx = style::StyleCtx { dom: &dom, sheet: &sheet, vw: opts.width, vh: opts.height.unwrap_or(630.0), root_style: root_style.clone() };
     let styles = style::compute_all(&cx);

@@ -16,6 +16,8 @@ pub enum BoxKind {
     Container,
     Text(TextBlock),
     Image(Option<Rc<Decoded>>),
+    /// svg: inline `<svg>` or `<img>` pointing at an SVG data URI.
+    Svg(Rc<crate::svg::SvgDoc>),
 }
 
 pub struct LBox {
@@ -362,10 +364,39 @@ impl<'a> Builder<'a> {
         d
     }
 
+    /// svg: box for an svg document; width/height attributes (px or %) act as CSS when CSS leaves them auto.
+    fn svg_box(&mut self, style: &Rc<Style>, doc: Rc<crate::svg::SvgDoc>, id: NodeId, tag: &str) -> usize {
+        let mut st = (**style).clone();
+        let attr_len = |n: &str| {
+            self.dom.attr(id, n).and_then(|v| {
+                let v = v.trim();
+                v.strip_suffix('%').and_then(crate::css::parse_number).map(Len::Pct).or_else(|| crate::css::parse_number(v.trim_end_matches("px")).map(Len::Px))
+            })
+        };
+        if tag == "img" || st.width == Len::Auto {
+            if st.width == Len::Auto {
+                if let Some(w) = attr_len("width") {
+                    st.width = w;
+                }
+            }
+        }
+        if st.height == Len::Auto {
+            if let Some(h) = attr_len("height") {
+                st.height = h;
+            }
+        }
+        let (_, _, r) = doc.intrinsic();
+        let ratio = if st.width != Len::Auto && st.height != Len::Auto { None } else { r };
+        self.make_box(Rc::new(st), BoxKind::Svg(doc), vec![], tag, ratio)
+    }
+
     fn build_element(&mut self, id: NodeId) -> Option<usize> {
         let tag = self.dom.tag(id)?.to_string();
         let style = self.style_of(id)?.clone();
         if tag == "img" {
+            if let Some(doc) = self.dom.attr(id, "src").and_then(crate::svg::load_data_uri) {
+                return Some(self.svg_box(&style, doc, id, "img")); // svg: <img src="data:image/svg+xml,...">
+            }
             let decoded = self.dom.attr(id, "src").and_then(|s| self.load_image(s));
             let mut st = (*style).clone();
             let attr_len = |n: &str| self.dom.attr(id, n).and_then(|v| crate::css::parse_number(v.trim_end_matches("px")).map(Len::Px).or_else(|| v.trim().strip_suffix('%').and_then(crate::css::parse_number).map(Len::Pct)));
@@ -385,20 +416,9 @@ impl<'a> Builder<'a> {
             return Some(self.make_box(Rc::new(st), BoxKind::Image(decoded), vec![], "img", ratio.or(Some(1.0)).filter(|_| true)));
         }
         if tag == "svg" {
-            // TODO: inline SVG is not rendered; reserve its space only.
-            let mut st = (*style).clone();
-            let num = |n: &str| self.dom.attr(id, n).and_then(|v| crate::css::parse_number(v.trim_end_matches("px")));
-            if st.width == Len::Auto {
-                if let Some(w) = num("width") {
-                    st.width = Len::Px(w);
-                }
-            }
-            if st.height == Len::Auto {
-                if let Some(h) = num("height") {
-                    st.height = Len::Px(h);
-                }
-            }
-            return Some(self.make_box(Rc::new(st), BoxKind::Container, vec![], "svg", None));
+            // svg: rendered by crate::svg (box sized from attrs/CSS/viewBox).
+            let doc = Rc::new(crate::svg::SvgDoc::from_inline(self.dom, id));
+            return Some(self.svg_box(&style, doc, id, "svg"));
         }
         let kids: Vec<NodeId> = self.dom.nodes[id].children.clone();
         let explicit_flex = style.display == Display::Flex || (style.display == Display::Auto && style.flex_props_set) || style.display == Display::Grid;
@@ -506,6 +526,20 @@ fn measure_box(b: &mut LBox, eng: &mut TextEngine, known: Size<Option<f32>>, ava
                 (None, None) => Size { width: iw, height: ih },
             }
         }
+        BoxKind::Svg(doc) => {
+            // svg: intrinsic size from width/height attributes or the viewBox (300x150 fallback like browsers).
+            let (iw, ih, ratio) = doc.intrinsic();
+            let aw = if let AvailableSpace::Definite(w) = avail.width { Some(w) } else { None };
+            match (known.width, known.height) {
+                (Some(w), Some(h)) => Size { width: w, height: h },
+                (Some(w), None) => Size { width: w, height: ratio.map(|r| w / r).or(ih).unwrap_or(150.0) },
+                (None, Some(h)) => Size { width: ratio.map(|r| h * r).or(iw).unwrap_or(300.0), height: h },
+                (None, None) => {
+                    let w = iw.or(if ratio.is_some() { aw } else { None }).unwrap_or(300.0);
+                    Size { width: w, height: ih.or(ratio.map(|r| w / r)).unwrap_or(150.0) }
+                }
+            }
+        }
         BoxKind::Container => Size::ZERO,
     }
 }
@@ -593,6 +627,7 @@ impl LayoutTree {
                 BoxKind::Image(d) => {
                     o["image"] = serde_json::json!(d.as_ref().map(|d| [d.w, d.h]));
                 }
+                BoxKind::Svg(_) => {}
                 BoxKind::Container => {}
             }
             if !b.children.is_empty() {
