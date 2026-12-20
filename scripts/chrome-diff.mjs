@@ -53,7 +53,8 @@ for (const f of files) {
     try {
       const page = await browser.newPage();
       await page.setViewport({ width: w, height: h, deviceScaleFactor: 1 });
-      await page.setContent(`<!doctype html><html><head><meta charset="utf-8"><style>${FONTCSS}html,body{margin:0;padding:0}body{width:${w}px;height:${h}px;overflow:hidden;font-family:Inter,sans-serif;font-size:16px}${s.css ?? ''}</style></head><body>${s.html}</body></html>`);
+      await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'light' }]);
+      await page.setContent(`<!doctype html><html><head><meta charset="utf-8"><meta name="color-scheme" content="light"><style>${FONTCSS}html{background:#fff;color-scheme:light}html,body{margin:0;padding:0}body{width:${w}px;height:${h}px;overflow:hidden;font-family:Inter,sans-serif;font-size:16px}${s.css ?? ''}</style></head><body>${s.html}</body></html>`);
       await new Promise((r) => setTimeout(r, 60));
       const chrome = flatten(PNG.sync.read(await page.screenshot({ clip: { x: 0, y: 0, width: w, height: h } })));
       await page.close();
