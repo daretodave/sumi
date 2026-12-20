@@ -4,3 +4,4 @@ out
 *.node
 Cargo.lock.bak
 .idea
+chrome-diff-out/
