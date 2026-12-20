@@ -146,6 +146,10 @@ pub fn parse_color(s: &str, current: Rgba) -> Option<Rgba> {
     if t.eq_ignore_ascii_case("transparent") {
         return Some(Rgba::TRANSPARENT);
     }
+    // values: color-mix(), color(), light-dark()
+    if let Some(r) = crate::colors::parse_ext(t, current) {
+        return r;
+    }
     let c: csscolorparser::Color = csscolorparser::parse(t).ok()?;
     Some(Rgba { r: c.r, g: c.g, b: c.b, a: c.a })
 }
@@ -411,10 +415,16 @@ pub fn parse_selector(s: &str) -> Option<Selector> {
 
 pub fn parse_stylesheet(css: &str) -> Stylesheet {
     let css = strip_comments(css);
-    let b = css.as_bytes();
     let mut sheet = Stylesheet::default();
-    let mut i = 0;
     let mut order = 0;
+    parse_into(&css, &mut sheet, &mut order);
+    sheet
+}
+
+/// Parses comment-free CSS text, appending rules to `sheet` (also used for at-rule bodies).
+pub fn parse_into(css: &str, sheet: &mut Stylesheet, order: &mut usize) {
+    let b = css.as_bytes();
+    let mut i = 0;
     while i < b.len() {
         while i < b.len() && (b[i] as char).is_whitespace() {
             i += 1;
@@ -423,6 +433,11 @@ pub fn parse_stylesheet(css: &str) -> Stylesheet {
             break;
         }
         if b[i] == b'@' {
+            // atrules: @media/@supports/@layer/@container
+            if let Some(n) = crate::atrules::try_parse(css, i, sheet, order) {
+                i = n;
+                continue;
+            }
             // Skip the at-rule: either `...;` or a `{ ... }` block (balanced).
             let mut depth = 0;
             while i < b.len() {
@@ -450,13 +465,12 @@ pub fn parse_stylesheet(css: &str) -> Stylesheet {
         let body_start = i + open + 1;
         let Some(close) = css[body_start..].find('}') else {
             // Unterminated final block: be forgiving.
-            add_rule(&mut sheet, prelude, &css[body_start..], &mut order);
+            add_rule(sheet, prelude, &css[body_start..], order);
             break;
         };
-        add_rule(&mut sheet, prelude, &css[body_start..body_start + close], &mut order);
+        add_rule(sheet, prelude, &css[body_start..body_start + close], order);
         i = body_start + close + 1;
     }
-    sheet
 }
 
 fn add_rule(sheet: &mut Stylesheet, prelude: &str, body: &str, order: &mut usize) {
@@ -624,6 +638,6 @@ mod tests {
     #[test]
     fn stylesheet_skips_at_rules() {
         let s = parse_stylesheet("@import 'x'; @media (min-width:1px){a{color:red}} .a, b>c {color:blue} @font-face{font-family:x}");
-        assert_eq!(s.rules.len(), 2);
+        assert_eq!(s.rules.len(), 3); // atrules: the true @media is now included
     }
 }
