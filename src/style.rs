@@ -370,7 +370,8 @@ fn compute_element(cx: &StyleCtx, id: NodeId, parent: &Style) -> Style {
     let tag = dom.tag(id).unwrap_or("");
     // (important, specificity, order, decl)
     let mut decls: Vec<(bool, u32, usize, &Declaration)> = Vec::new();
-    let ua = parse_declarations(ua_css(tag));
+    // flow: standards mode uses the full browser UA sheet (src/ua.css)
+    let ua = if crate::layout::standards::on() { crate::layout::standards::ua_decls(dom, id) } else { parse_declarations(ua_css(tag)) };
     for (i, d) in ua.iter().enumerate() {
         decls.push((false, 0, i, d));
     }
@@ -417,6 +418,10 @@ fn compute_element(cx: &StyleCtx, id: NodeId, parent: &Style) -> Style {
         if n != "font-size" {
             apply(&mut style, n, v, &lctx);
         }
+    }
+    // flow: record display / vertical-align / list-style for standards mode
+    if crate::layout::standards::on() {
+        crate::layout::standards::record(id, dom.nodes[id].parent, &resolved, &lctx);
     }
     style
 }

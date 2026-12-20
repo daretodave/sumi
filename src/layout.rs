@@ -42,7 +42,13 @@ pub struct LayoutTree {
     pub height: f32,
 }
 
-const SKIP_TAGS: &[&str] = &["head", "script", "style", "title", "meta", "link", "template", "noscript", "base"];
+// flow: standards mode (browser block + inline layout) lives in these child modules.
+#[path = "inline.rs"]
+pub mod inline;
+#[path = "standards.rs"]
+pub mod standards;
+
+pub(crate) const SKIP_TAGS: &[&str] = &["head", "script", "style", "title", "meta", "link", "template", "noscript", "base"];
 
 pub struct BuildOptions {
     pub width: f32,
@@ -518,6 +524,12 @@ pub fn build_and_layout(
     eng: &mut TextEngine,
     opts: &BuildOptions,
 ) -> LayoutTree {
+    // flow: standards mode builds and lays out the tree itself
+    if standards::on() {
+        let (boxes, root) = standards::build_and_layout_std(dom, styles, root_style, eng, opts);
+        let (w, h) = (boxes[root].w, boxes[root].h);
+        return LayoutTree { boxes, root, width: w, height: h };
+    }
     let mut b = Builder { dom, styles, eng, tree: TaffyTree::new(), boxes: vec![], images: HashMap::new() };
     let mut rs = root_style.clone();
     rs.display = Display::Flex;

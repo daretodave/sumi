@@ -46,11 +46,13 @@ pub struct Options {
     /// CSS color painted behind everything (default: transparent).
     pub background: Option<String>,
     pub fonts: Vec<FontInput>,
+    /// Browser semantics (UA stylesheet, block layout, inline formatting). Default `false` keeps the Satori-style model.
+    pub standards: bool,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Options { css: String::new(), width: 1200.0, height: None, scale: 1.0, background: None, fonts: vec![] }
+        Options { css: String::new(), width: 1200.0, height: None, scale: 1.0, background: None, fonts: vec![], standards: false }
     }
 }
 
@@ -67,7 +69,12 @@ impl Options {
 }
 
 fn build(html_src: &str, opts: &Options, eng: &mut text::TextEngine) -> layout::LayoutTree {
-    let dom = html::parse(html_src);
+    let mut dom = html::parse(html_src);
+    // flow: standards mode
+    layout::standards::set_on(opts.standards);
+    if opts.standards {
+        layout::standards::normalize_dom(&mut dom);
+    }
     // <style> blocks first, then the css option.
     let mut css_src = String::new();
     for (id, node) in dom.nodes.iter().enumerate() {
