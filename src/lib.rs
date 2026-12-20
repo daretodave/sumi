@@ -19,6 +19,7 @@ pub mod anim;
 pub mod css;
 pub mod gifenc;
 pub mod gradient;
+pub mod grid;
 pub mod html;
 pub mod img;
 pub mod layout;

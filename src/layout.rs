@@ -119,6 +119,7 @@ fn to_taffy(s: &Style, replaced_ratio: Option<f32>) -> taffy::Style {
         t.justify_content = j;
     }
     t.gap = Size { width: lp(s.gap.1), height: lp(s.gap.0) };
+    crate::grid::to_taffy_hook(s, &mut t); // grid:
     t.flex_grow = s.flex_grow;
     t.flex_shrink = s.flex_shrink;
     t.flex_basis = dim(s.flex_basis);
