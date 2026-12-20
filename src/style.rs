@@ -193,6 +193,8 @@ pub struct Style {
     pub grid: Option<Rc<crate::grid::GridStyle>>, // grid:
     /// filter / clip-path / mask bundle (None unless the author set one).
     pub fx: Option<Rc<crate::filter::Fx>>, // fx:
+    /// textfx: stroke, decoration extras, font features, text-wrap.
+    pub tfx: crate::textfx::TextFx,
 }
 
 impl Default for Style {
@@ -261,6 +263,7 @@ impl Default for Style {
             font_size_explicit: false,
             grid: None, // grid:
             fx: None, // fx:
+            tfx: Default::default(),
         }
     }
 }
@@ -283,6 +286,7 @@ impl Style {
             word_break: parent.word_break,
             overflow_wrap_break: parent.overflow_wrap_break,
             text_shadow: parent.text_shadow.clone(),
+            fx: parent.fx.clone(), // textfx:
             visible: parent.visible,
             custom: parent.custom.clone(),
             ..Style::default()
@@ -321,7 +325,7 @@ fn ua_css(tag: &str) -> &'static str {
         "u" | "a" | "ins" => "text-decoration:underline",
         "s" | "del" | "strike" => "text-decoration:line-through",
         "ul" | "ol" => "margin:16px 0;padding-left:24px",
-        "small" => "font-size:13.33px",
+        "small" | "sup" | "sub" => "font-size:83.33%", // textfx: relative, sup/sub shrink (no raise yet)
         "mark" => "background-color:#ff0;color:#000",
         "code" | "kbd" | "samp" | "tt" => "font-family:monospace",
         "pre" => "font-family:monospace;white-space:pre;margin:16px 0",
@@ -1185,6 +1189,7 @@ fn apply(s: &mut Style, name: &str, value: &str, lctx: &LenCtx) {
             }
         }
         "text-decoration" | "text-decoration-line" => {
+            crate::textfx::apply_deco(s, name, v, lctx); // textfx:
             if lv == "none" {
                 s.text_deco = TextDeco::default();
             } else {
@@ -1231,7 +1236,10 @@ fn apply(s: &mut Style, name: &str, value: &str, lctx: &LenCtx) {
         "line-clamp" | "-webkit-line-clamp" => {
             s.line_clamp = if lv == "none" { None } else { parse_number(&lv).filter(|n| *n >= 1.0).map(|n| n as usize) };
         }
-        _ => {} // unknown properties are ignored by design
+        _ => {
+            // unknown properties are ignored by design; textfx: typography extras
+            crate::textfx::apply(s, name, v, lctx);
+        }
     }
 }
 

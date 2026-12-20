@@ -304,7 +304,9 @@ impl<'a> Builder<'a> {
         } else {
             WrapMode::Word
         };
-        TextBlock::new(runs, style.text_align, wrap, style.line_clamp, style.text_ellipsis, style.font_size, style.line_height_px(ratio))
+        let mut tb = TextBlock::new(runs, style.text_align, wrap, style.line_clamp, style.text_ellipsis, style.font_size, style.line_height_px(ratio));
+        tb.balance = style.tfx.balance; // textfx:
+        tb
     }
 
     fn run_style(&mut self, s: &Style, inline_child: bool) -> RunStyle {
@@ -320,6 +322,7 @@ impl<'a> Builder<'a> {
             deco: s.text_deco,
             bg: if inline_child && s.background_color.a > 0.0 { Some(s.background_color) } else { None },
             shadows: s.text_shadow.clone(),
+            fx: s.tfx.clone(), // textfx:
             family,
         }
     }

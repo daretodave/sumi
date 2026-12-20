@@ -719,6 +719,12 @@ fn paint_text(block: &mut TextBlock, eng: &mut TextEngine, target: &mut Pixmap, 
             let Some(run) = runs.get(meta) else { continue };
             let sz = run.style.size;
             let (uo, so, st) = eng.deco_metrics(&run.style.family, run.style.weight, run.style.italic);
+            if run.style.fx.custom_deco() {
+                // textfx: styled / colored / overline decorations
+                let g = crate::textfx::DecoGeom { x0, x1, baseline: line.baseline, size: sz, color: run.style.color, metrics: (uo, so, st), underline: run.style.deco.underline, line_through: run.style.deco.line_through, overline: run.style.fx.overline };
+                crate::textfx::paint_deco(target, ts, clip, &run.style.fx, &g);
+                continue;
+            }
             let thick = (st * sz).max(1.0);
             if run.style.deco.underline {
                 if let Some(p) = rect_path(x0, line.baseline - uo * sz - thick / 2.0, x1 - x0, thick) {
@@ -757,7 +763,15 @@ fn draw_glyphs(lines: &[crate::text::LineInfo], runs: &[crate::text::Run], eng: 
             let gx = g.x - line.x_shift + g.font_size * g.x_offset;
             let gy = line.baseline + g.y - g.font_size * g.y_offset;
             let paint = solid(force.unwrap_or(run.style.color));
-            target.fill_path(&path, &paint, FillRule::Winding, ts.pre_translate(gx, gy), clip);
+            let gts = ts.pre_translate(gx, gy);
+            let stroke = force.is_none() && run.style.fx.stroke_w > 0.0; // textfx: -webkit-text-stroke
+            if stroke && run.style.fx.stroke_first {
+                crate::textfx::stroke_glyph(target, gts, clip, &path, &run.style.fx, run.style.color);
+            }
+            target.fill_path(&path, &paint, FillRule::Winding, gts, clip);
+            if stroke && !run.style.fx.stroke_first {
+                crate::textfx::stroke_glyph(target, gts, clip, &path, &run.style.fx, run.style.color);
+            }
         }
     }
 }
