@@ -1,6 +1,7 @@
 //! Computed style: UA defaults + stylesheet cascade + inline styles, with inheritance.
 
 use crate::css::*;
+use crate::values;
 use crate::gradient::{self, Gradient};
 use crate::html::{Dom, NodeId, NodeKind};
 use crate::shadow::{Shadow, parse_shadows};
@@ -349,6 +350,7 @@ pub struct StyleCtx<'a> {
 /// Computes the style for every element node (indexed by node id). Text nodes get `None`.
 pub fn compute_all(cx: &StyleCtx) -> Vec<Option<Rc<Style>>> {
     let mut out: Vec<Option<Rc<Style>>> = vec![None; cx.dom.nodes.len()];
+    values::reset(cx.dom.nodes.len(), cx.vw, cx.vh); // values: box estimates
     let root = Rc::new(cx.root_style.clone());
     fn walk(cx: &StyleCtx, id: NodeId, parent: &Rc<Style>, out: &mut Vec<Option<Rc<Style>>>) {
         let mut parent_for_children = parent.clone();
@@ -375,15 +377,15 @@ fn compute_element(cx: &StyleCtx, id: NodeId, parent: &Style) -> Style {
         decls.push((false, 0, i, d));
     }
     for r in &cx.sheet.rules {
-        if selector_matches(&r.selector, dom, id) {
+        if selector_matches(&r.selector, dom, id) && crate::atrules::container_ok(r.order, dom, id) {
             for d in r.decls.iter() {
-                decls.push((d.important, r.selector.specificity + 1, 1000 + r.order, d));
+                decls.push((d.important, r.selector.specificity + 1 + crate::atrules::rule_boost(r.order), 1000 + r.order, d));
             }
         }
     }
     let inline = dom.attr(id, "style").map(parse_declarations).unwrap_or_default();
     for (i, d) in inline.iter().enumerate() {
-        decls.push((d.important, 100_000, i, d));
+        decls.push((d.important, 100_000 + crate::atrules::inline_boost(), i, d));
     }
     decls.sort_by_key(|&(imp, spec, ord, _)| (imp, spec, ord));
 
@@ -407,17 +409,32 @@ fn compute_element(cx: &StyleCtx, id: NodeId, parent: &Style) -> Style {
         })
         .collect();
 
+    values::note_container(id, &resolved); // values: @container
+    let resolved = values::normalize(resolved, parent); // values: shorthand expansion
+    let bx = values::containing_box(dom, id);
     let mut lctx = LenCtx { font_size: parent.font_size, root_font_size: cx.root_style.font_size, vw: cx.vw, vh: cx.vh };
     // font-size first, so that em units elsewhere resolve against the element's own size.
     for (_, v) in resolved.iter().filter(|(n, _)| n == "font-size") {
-        apply_font_size(&mut style, v, parent.font_size, &lctx);
+        let v = values::math("font-size", v, &lctx, bx); // values: calc()/units
+        apply_font_size(&mut style, &v, parent.font_size, &lctx);
     }
     lctx.font_size = style.font_size;
-    for (n, v) in &resolved {
-        if n != "font-size" {
+    // values: `color` first so currentColor in earlier-declared properties sees the final color
+    for (n, v) in resolved.iter().filter(|(n, _)| n == "color") {
+        if !values::keyword(&mut style, parent, n, v) {
             apply(&mut style, n, v, &lctx);
         }
     }
+    for (n, v) in &resolved {
+        if n != "font-size" && n != "color" {
+            let v = values::math(n, v, &lctx, bx); // values: calc()/units
+            if values::keyword(&mut style, parent, n, &v) {
+                continue;
+            }
+            apply(&mut style, n, &v, &lctx);
+        }
+    }
+    values::record(dom, id, &style);
     style
 }
 

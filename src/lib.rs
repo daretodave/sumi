@@ -16,6 +16,9 @@
 //! Without `bundled-font` pass your own fonts in [`Options::fonts`].
 
 pub mod anim;
+pub mod atrules;
+pub mod colors;
+pub mod values;
 pub mod css;
 pub mod gifenc;
 pub mod gradient;
@@ -77,6 +80,7 @@ fn build(html_src: &str, opts: &Options, eng: &mut text::TextEngine) -> layout::
         }
     }
     css_src.push_str(&opts.css);
+    atrules::begin(opts.width, opts.height.unwrap_or(630.0), opts.scale); // values: media viewport
     let sheet = css::parse_stylesheet(&css_src);
     let root_style = style::Style { font_family: Rc::new(vec![eng.default_family.clone()]), ..style::Style::default() };
     let cx = style::StyleCtx { dom: &dom, sheet: &sheet, vw: opts.width, vh: opts.height.unwrap_or(630.0), root_style: root_style.clone() };
