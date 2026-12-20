@@ -73,7 +73,7 @@ impl Dom {
         let p = self.nodes[id].parent?;
         let sibs = &self.nodes[p].children;
         let pos = sibs.iter().position(|&s| s == id)?;
-        sibs[..pos].iter().rev().copied().find(|&s| matches!(self.nodes[s].kind, NodeKind::Element { .. }))
+        sibs[..pos].iter().rev().copied().find(|&s| matches!(&self.nodes[s].kind, NodeKind::Element { tag, .. } if !tag.starts_with("::"))) // selectors: skip pseudo-element nodes
     }
 
     pub fn is_first_element_child(&self, id: NodeId) -> bool {
@@ -82,7 +82,7 @@ impl Dom {
 
     pub fn is_last_element_child(&self, id: NodeId) -> bool {
         let Some(p) = self.nodes[id].parent else { return true };
-        !self.nodes[p].children.iter().rev().take_while(|&&s| s != id).any(|&s| matches!(self.nodes[s].kind, NodeKind::Element { .. }))
+        !self.nodes[p].children.iter().rev().take_while(|&&s| s != id).any(|&s| matches!(&self.nodes[s].kind, NodeKind::Element { tag, .. } if !tag.starts_with("::")))
     }
 }
 

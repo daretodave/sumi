@@ -277,6 +277,8 @@ pub struct Compound {
     pub attrs: Vec<(String, Option<String>)>,
     pub first_child: bool,
     pub last_child: bool,
+    /// selectors: attribute operators, pseudo-classes (see selectors.rs).
+    pub extra: Vec<crate::selectors::Simple>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -284,6 +286,8 @@ pub struct Selector {
     /// Left-to-right; the combinator of part `i` links part `i-1` to part `i` (ignored for `i == 0`).
     pub parts: Vec<(Combinator, Compound)>,
     pub specificity: u32,
+    /// selectors: `::before` / `::after` / `::first-letter` target (the parts select the originating element).
+    pub pseudo: Option<crate::selectors::PseudoKind>,
 }
 
 #[derive(Clone, Debug)]
@@ -311,6 +315,7 @@ pub fn parse_selector(s: &str) -> Option<Selector> {
     let mut i = 0;
     let mut pending = Combinator::Descendant;
     let mut spec = 0u32;
+    let mut pseudo: Option<crate::selectors::PseudoKind> = None;
     while i < chars.len() {
         // whitespace / combinators
         let mut saw_ws = false;
@@ -365,28 +370,16 @@ pub fn parse_selector(s: &str) -> Option<Selector> {
                     }
                 }
                 '[' => {
+                    // selectors: full attribute operator support
                     let close = chars[i..].iter().position(|&ch| ch == ']')? + i;
                     let inner: String = chars[i + 1..close].iter().collect();
-                    let (n, v) = match inner.split_once('=') {
-                        Some((n, v)) => (n.trim().to_ascii_lowercase(), Some(v.trim().trim_matches(|q| q == '"' || q == '\'').to_string())),
-                        None => (inner.trim().to_ascii_lowercase(), None),
-                    };
-                    c.attrs.push((n, v));
+                    c.extra.push(crate::selectors::parse_attr(&inner)?);
                     spec += 10;
                     i = close + 1;
                 }
                 ':' => {
-                    // Only a couple of structural pseudo-classes are supported; anything else drops the rule.
-                    let rest: String = chars[i..].iter().collect();
-                    if rest.starts_with(":first-child") {
-                        c.first_child = true;
-                        i += ":first-child".len();
-                        spec += 10;
-                    } else if rest.starts_with(":last-child") {
-                        c.last_child = true;
-                        i += ":last-child".len();
-                        spec += 10;
-                    } else {
+                    // selectors: pseudo-classes / pseudo-elements; unsupported or never-matching ones drop the rule.
+                    if !crate::selectors::parse_colon(&chars, &mut i, &mut c, &mut spec, &mut pseudo) {
                         return None;
                     }
                 }
@@ -413,7 +406,7 @@ pub fn parse_selector(s: &str) -> Option<Selector> {
     if parts.is_empty() {
         return None;
     }
-    Some(Selector { parts, specificity: spec })
+    Some(Selector { parts, specificity: spec, pseudo })
 }
 
 pub fn parse_stylesheet(css: &str) -> Stylesheet {
@@ -479,6 +472,7 @@ fn add_rule(sheet: &mut Stylesheet, prelude: &str, body: &str, order: &mut usize
     }
 }
 
+#[allow(dead_code)]
 fn compound_matches(c: &Compound, dom: &Dom, id: NodeId) -> bool {
     let NodeKind::Element { tag, attrs } = &dom.nodes[id].kind else { return false };
     if let Some(t) = &c.tag {
@@ -514,9 +508,11 @@ fn compound_matches(c: &Compound, dom: &Dom, id: NodeId) -> bool {
 }
 
 pub fn selector_matches(sel: &Selector, dom: &Dom, id: NodeId) -> bool {
-    match_from(&sel.parts, sel.parts.len() - 1, dom, id)
+    // selectors: extended matcher
+    crate::selectors::selector_matches(sel, dom, id)
 }
 
+#[allow(dead_code)]
 fn match_from(parts: &[(Combinator, Compound)], idx: usize, dom: &Dom, id: NodeId) -> bool {
     if !compound_matches(&parts[idx].1, dom, id) {
         return false;
@@ -608,7 +604,7 @@ mod tests {
         assert_eq!(s.parts.len(), 3);
         assert_eq!(s.specificity, 1 + 10 + 100 + 1 + 1);
         assert!(parse_selector("a:hover").is_none());
-        assert!(parse_selector("p::before").is_none());
+        assert!(parse_selector("p::selection").is_none());
     }
 
     #[test]
