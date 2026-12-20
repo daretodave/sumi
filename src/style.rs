@@ -190,6 +190,8 @@ pub struct Style {
     pub flex_props_set: bool,
     pub font_size_explicit: bool,
     pub grid: Option<Rc<crate::grid::GridStyle>>, // grid:
+    /// filter / clip-path / mask bundle (None unless the author set one).
+    pub fx: Option<Rc<crate::filter::Fx>>, // fx:
 }
 
 impl Default for Style {
@@ -257,6 +259,7 @@ impl Default for Style {
             flex_props_set: false,
             font_size_explicit: false,
             grid: None, // grid:
+            fx: None, // fx:
         }
     }
 }
@@ -772,6 +775,10 @@ fn apply(s: &mut Style, name: &str, value: &str, lctx: &LenCtx) {
         return;
     }
     let v = value.trim();
+    // fx: filter / backdrop-filter / clip-path / clip / mask*
+    if crate::filter::apply_prop(s, name, v, lctx) {
+        return;
+    }
     let lv = v.to_ascii_lowercase();
     let len = |x: &str| parse_len(x, lctx);
     match name {
