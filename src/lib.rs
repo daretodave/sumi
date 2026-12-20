@@ -17,6 +17,7 @@
 
 pub mod anim;
 pub mod css;
+pub mod fontface;
 pub mod gifenc;
 pub mod gradient;
 pub mod html;
@@ -26,6 +27,7 @@ pub mod paint;
 pub mod shadow;
 pub mod style;
 pub mod text;
+pub mod textfx;
 
 #[cfg(feature = "node")]
 mod node;
@@ -77,6 +79,7 @@ fn build(html_src: &str, opts: &Options, eng: &mut text::TextEngine) -> layout::
         }
     }
     css_src.push_str(&opts.css);
+    fontface::register(&css_src, eng); // fontface: @font-face data: sources
     let sheet = css::parse_stylesheet(&css_src);
     let root_style = style::Style { font_family: Rc::new(vec![eng.default_family.clone()]), ..style::Style::default() };
     let cx = style::StyleCtx { dom: &dom, sheet: &sheet, vw: opts.width, vh: opts.height.unwrap_or(630.0), root_style: root_style.clone() };
@@ -87,6 +90,12 @@ fn build(html_src: &str, opts: &Options, eng: &mut text::TextEngine) -> layout::
         background: opts.background.as_deref().and_then(|b| css::parse_color(b, css::Rgba::BLACK)),
     };
     layout::build_and_layout(&dom, &styles, &root_style, eng, &bo)
+}
+
+/// Remote `@font-face` URLs (from `<style>` blocks in `html` and from `css`) that Sumi cannot load itself; fetch them
+/// and pass the bytes through [`Options::fonts`]. Embedded `data:` sources are loaded automatically.
+pub fn font_face_urls(html_src: &str, css: &str) -> Vec<String> {
+    fontface::remote_urls(html_src, css)
 }
 
 /// Renders HTML to PNG bytes.

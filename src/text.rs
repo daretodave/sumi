@@ -37,6 +37,8 @@ pub struct TextEngine {
     pub default_family: String,
     ratios: HashMap<fontdb::ID, f32>,
     paths: HashMap<(fontdb::ID, u16, u32, u16), Option<Rc<tiny_skia::Path>>>,
+    /// fontface: hashes of the @font-face faces already registered with this engine.
+    added: std::collections::HashSet<u64>,
 }
 
 impl TextEngine {
@@ -75,7 +77,31 @@ impl TextEngine {
         db.set_cursive_family(default_family.clone());
         db.set_fantasy_family(default_family.clone());
         let fs = FontSystem::new_with_locale_and_db("en-US".to_string(), db);
-        TextEngine { fs, swash: SwashCache::new(), families, default_family, ratios: HashMap::new(), paths: HashMap::new() }
+        TextEngine { fs, swash: SwashCache::new(), families, default_family, ratios: HashMap::new(), paths: HashMap::new(), added: Default::default() }
+    }
+
+    /// fontface: registers an `@font-face` face under `name` (once per distinct face).
+    pub fn add_face(&mut self, name: &str, data: Arc<Vec<u8>>, weight: u16, italic: bool) {
+        let mut h: u64 = 0xcbf29ce484222325;
+        let head = name.bytes().chain([weight as u8, (weight >> 8) as u8, italic as u8]).chain(data.len().to_le_bytes());
+        for b in head.chain(data.iter().step_by((data.len() / 2048).max(1)).copied()) {
+            h ^= b as u64;
+            h = h.wrapping_mul(0x100000001b3);
+        }
+        if !self.added.insert(h) {
+            return;
+        }
+        let db = self.fs.db_mut();
+        for id in db.load_font_source(fontdb::Source::Binary(data)) {
+            if let Some(mut info) = db.face(id).cloned() {
+                db.remove_face(id);
+                info.families = vec![(name.to_string(), fontdb::Language::English_UnitedStates)];
+                info.weight = Weight(weight);
+                info.style = if italic { FontStyle::Italic } else { FontStyle::Normal };
+                db.push_face_info(info);
+            }
+        }
+        self.families.entry(name.to_lowercase()).or_insert_with(|| name.to_string());
     }
 
     /// First family of the list that exists, else the default family.
@@ -213,6 +239,8 @@ pub struct RunStyle {
     pub deco: TextDeco,
     pub bg: Option<Rgba>,
     pub shadows: Rc<Vec<Shadow>>,
+    /// textfx: stroke, decoration details, OpenType features.
+    pub fx: crate::textfx::TextFx,
 }
 
 #[derive(Clone, Debug)]
@@ -237,12 +265,15 @@ pub struct TextBlock {
     pub ellipsis: bool,
     pub base_size: f32,
     pub base_line_height: f32,
+    /// textfx: `text-wrap: balance`.
+    pub balance: bool,
+    balance_off: f32,
     buffer: Option<Buffer>,
 }
 
 impl TextBlock {
     pub fn new(runs: Vec<Run>, align: TextAlign, wrap: WrapMode, clamp: Option<usize>, ellipsis: bool, base_size: f32, base_line_height: f32) -> Self {
-        TextBlock { runs, align, wrap, clamp, ellipsis, base_size, base_line_height, buffer: None }
+        TextBlock { runs, align, wrap, clamp, ellipsis, base_size, base_line_height, balance: false, balance_off: 0.0, buffer: None }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -286,6 +317,9 @@ impl TextBlock {
                 if s.letter_spacing != 0.0 {
                     a = a.letter_spacing(s.letter_spacing / s.size.max(1.0));
                 }
+                if let Some(f) = s.fx.font_features() {
+                    a = a.font_features(f);
+                }
                 (r.text.as_str(), a)
             })
             .collect();
@@ -301,6 +335,28 @@ impl TextBlock {
         let buf = self.buffer.as_mut().unwrap();
         buf.set_size(width, None);
         buf.shape_until_scroll(&mut eng.fs, false);
+        self.balance_off = 0.0;
+        if let (true, Some(w)) = (self.balance && self.clamp.is_none() && !self.ellipsis, width) {
+            // textfx: text-wrap: balance, narrow the wrap width while the line count stays the same.
+            let n = buf.layout_runs().count();
+            if n > 1 && w.is_finite() {
+                let (mut lo, mut hi) = (0.0f32, w);
+                for _ in 0..9 {
+                    let mid = (lo + hi) / 2.0;
+                    buf.set_size(Some(mid), None);
+                    buf.shape_until_scroll(&mut eng.fs, false);
+                    if buf.layout_runs().count() <= n { hi = mid } else { lo = mid }
+                }
+                hi = hi.ceil().min(w);
+                buf.set_size(Some(hi), None);
+                buf.shape_until_scroll(&mut eng.fs, false);
+                self.balance_off = match self.align {
+                    TextAlign::Center => (w - hi) / 2.0,
+                    TextAlign::Right => w - hi,
+                    _ => 0.0,
+                };
+            }
+        }
         let mut w = 0.0f32;
         let mut h = 0.0f32;
         for run in buf.layout_runs() {
@@ -317,7 +373,7 @@ impl TextBlock {
             .map(|r| {
                 let lead = r.glyphs.iter().take_while(|g| r.text.get(g.start..g.end).is_some_and(|t| !t.is_empty() && t.chars().all(|c| c == ' '))).count();
                 let shift: f32 = r.glyphs[..lead].iter().map(|g| g.w).sum();
-                LineInfo { glyphs: &r.glyphs[lead..], x_shift: shift, baseline: r.line_y, top: r.line_top, height: r.line_height, width: r.line_w - shift }
+                LineInfo { glyphs: &r.glyphs[lead..], x_shift: shift - self.balance_off, baseline: r.line_y, top: r.line_top, height: r.line_height, width: r.line_w - shift }
             })
             .collect()
     }

@@ -785,6 +785,7 @@ dependencies = [
  "csscolorparser",
  "gif",
  "image",
+ "miniz_oxide 0.8.9",
  "napi",
  "napi-build",
  "napi-derive",
