@@ -16,12 +16,15 @@
 //! Without `bundled-font` pass your own fonts in [`Options::fonts`].
 
 pub mod anim;
+pub mod clip;
 pub mod css;
+pub mod filter;
 pub mod gifenc;
 pub mod gradient;
 pub mod html;
 pub mod img;
 pub mod layout;
+pub mod mask;
 pub mod paint;
 pub mod shadow;
 pub mod style;

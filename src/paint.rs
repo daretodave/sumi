@@ -14,6 +14,9 @@ use tiny_skia::{
     StrokeDash, Transform,
 };
 
+#[path = "fx_paint.rs"]
+mod fx_paint; // fx:
+
 const KAPPA: f32 = 0.552_284_75;
 
 type Radii = [(f32, f32); 4];
@@ -216,6 +219,7 @@ impl Painter<'_> {
                 grow = grow.max(s.x.abs().max(s.y.abs()) + s.blur * 1.5);
             }
         }
+        let grow = grow.max(0.0) + Self::fx_grow(&b.style) * 1.0; // fx: filter chains paint outside the box
         x0 -= grow;
         y0 -= grow;
         x1 += grow;
@@ -240,6 +244,9 @@ impl Painter<'_> {
         let ts = self.css_transform(&style, bw, bh, base);
         if !ts.is_finite() {
             return;
+        }
+        if style.fx.is_some() && self.paint_fx(idx, &style, ts, target, clip) {
+            return; // fx:
         }
         if style.opacity < 1.0 {
             if style.opacity <= 0.0 {

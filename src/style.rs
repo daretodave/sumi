@@ -189,6 +189,8 @@ pub struct Style {
     /// Set when the author specified any flex-container property (used to decide if an inline-only box is a flex container).
     pub flex_props_set: bool,
     pub font_size_explicit: bool,
+    /// filter / clip-path / mask bundle (None unless the author set one).
+    pub fx: Option<Rc<crate::filter::Fx>>, // fx:
 }
 
 impl Default for Style {
@@ -255,6 +257,7 @@ impl Default for Style {
             text_ellipsis: false,
             flex_props_set: false,
             font_size_explicit: false,
+            fx: None, // fx:
         }
     }
 }
@@ -766,6 +769,10 @@ fn apply_background_shorthand(s: &mut Style, value: &str, lctx: &LenCtx) {
 
 fn apply(s: &mut Style, name: &str, value: &str, lctx: &LenCtx) {
     let v = value.trim();
+    // fx: filter / backdrop-filter / clip-path / clip / mask*
+    if crate::filter::apply_prop(s, name, v, lctx) {
+        return;
+    }
     let lv = v.to_ascii_lowercase();
     let len = |x: &str| parse_len(x, lctx);
     match name {
