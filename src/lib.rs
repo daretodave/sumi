@@ -16,6 +16,7 @@
 //! Without `bundled-font` pass your own fonts in [`Options::fonts`].
 
 pub mod anim;
+pub mod bgclip;
 pub mod css;
 pub mod gifenc;
 pub mod gradient;

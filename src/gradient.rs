@@ -7,6 +7,8 @@ use tiny_skia::{Color, GradientStop, LinearGradient, Point, RadialGradient, Shad
 pub struct ColorStop {
     pub color: Rgba,
     pub pos: Option<Len>,
+    /// Color hint (transition midpoint) between the previous stop and this one.
+    pub hint: Option<Len>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -30,10 +32,12 @@ pub enum RadSize {
 pub enum Gradient {
     Linear { dir: LinDir, stops: Vec<ColorStop>, repeating: bool },
     Radial { circle: bool, size: RadSize, pos: (Len, Len), stops: Vec<ColorStop>, repeating: bool },
+    /// bgclip: `conic-gradient()`; `from` in radians (0 = up, clockwise); stop positions are percentages of a turn.
+    Conic { from: f32, pos: (Len, Len), stops: Vec<ColorStop>, repeating: bool },
 }
 
 pub fn is_gradient_fn(name: &str) -> bool {
-    matches!(name, "linear-gradient" | "radial-gradient" | "repeating-linear-gradient" | "repeating-radial-gradient")
+    matches!(name, "linear-gradient" | "radial-gradient" | "repeating-linear-gradient" | "repeating-radial-gradient" | "conic-gradient" | "repeating-conic-gradient")
 }
 
 /// Parses `linear-gradient(...)`-style functions. Returns `None` for anything invalid.
@@ -44,6 +48,19 @@ pub fn parse_gradient(value: &str, ctx: &LenCtx, current: Rgba) -> Option<Gradie
     let mut parts = split_top(args, ',');
     if parts.is_empty() {
         return None;
+    }
+    // bgclip: drop `in <colorspace>` interpolation hints (best effort: sRGB interpolation is used).
+    let stripped: String;
+    if let Some(x) = strip_interp(parts[0]) {
+        stripped = x;
+        if stripped.trim().is_empty() {
+            parts.remove(0);
+            if parts.is_empty() {
+                return None;
+            }
+        } else {
+            parts[0] = &stripped;
+        }
     }
     let first_is_color = |s: &str| split_top(s, ' ').first().is_some_and(|t| parse_color(t, current).is_some());
     match kind {
@@ -77,7 +94,7 @@ pub fn parse_gradient(value: &str, ctx: &LenCtx, current: Rgba) -> Option<Gradie
             } else if !first_is_color(&first) {
                 return None;
             }
-            let stops = parse_stops(&parts, ctx, current)?;
+            let stops = parse_stops(&parts, ctx, current, false)?;
             Some(Gradient::Linear { dir, stops, repeating })
         }
         "radial-gradient" => {
@@ -119,11 +136,49 @@ pub fn parse_gradient(value: &str, ctx: &LenCtx, current: Rgba) -> Option<Gradie
                 }
                 parts.remove(0);
             }
-            let stops = parse_stops(&parts, ctx, current)?;
+            let stops = parse_stops(&parts, ctx, current, false)?;
             Some(Gradient::Radial { circle, size, pos, stops, repeating })
+        }
+        "conic-gradient" => {
+            let mut from = 0.0f32;
+            let mut pos = (Len::Pct(50.0), Len::Pct(50.0));
+            let first = parts[0].trim().to_ascii_lowercase();
+            if !first_is_color(&first) {
+                let (head, at_part) = match first.find("at ") {
+                    Some(i) if i == 0 || first.as_bytes()[i - 1] == b' ' => (&first[..i], &first[i + 3..]),
+                    _ => (first.as_str(), ""),
+                };
+                let mut it = head.split_whitespace();
+                while let Some(t) = it.next() {
+                    if t == "from" {
+                        from = parse_angle(it.next()?)?;
+                    } else {
+                        return None;
+                    }
+                }
+                if !at_part.is_empty() {
+                    pos = parse_position(at_part, ctx)?;
+                }
+                parts.remove(0);
+            }
+            let stops = parse_stops(&parts, ctx, current, true)?;
+            Some(Gradient::Conic { from, pos, stops, repeating })
         }
         _ => None,
     }
+}
+
+/// Removes `in <space> [<hue-method> hue]` from a gradient's first argument. `None` when absent.
+fn strip_interp(first: &str) -> Option<String> {
+    let toks: Vec<&str> = first.split_whitespace().collect();
+    let i = toks.iter().position(|t| t.eq_ignore_ascii_case("in"))?;
+    let mut end = (i + 2).min(toks.len());
+    if toks.get(end + 1).is_some_and(|t| t.eq_ignore_ascii_case("hue")) {
+        end += 2;
+    }
+    let mut out: Vec<&str> = toks[..i].to_vec();
+    out.extend_from_slice(&toks[end..]);
+    Some(out.join(" "))
 }
 
 /// Parses a CSS `<position>` (1 or 2 components, keywords or lengths) into (x, y).
@@ -166,27 +221,38 @@ pub fn parse_position(s: &str, ctx: &LenCtx) -> Option<(Len, Len)> {
     }
 }
 
-fn parse_stops(parts: &[&str], ctx: &LenCtx, current: Rgba) -> Option<Vec<ColorStop>> {
+fn parse_stops(parts: &[&str], ctx: &LenCtx, current: Rgba, angles: bool) -> Option<Vec<ColorStop>> {
+    // Lengths, or (conic) angles converted to a percentage of a full turn.
+    let stop_len = |t: &str| -> Option<Len> {
+        if angles && let Some(a) = parse_angle(t) {
+            return Some(Len::Pct(a / std::f32::consts::TAU * 100.0));
+        }
+        parse_len(t, ctx)
+    };
     let mut stops = Vec::new();
+    let mut hint: Option<Len> = None;
     for p in parts {
         let toks = split_top(p, ' ');
         if toks.is_empty() {
             return None;
         }
-        // A bare length is a color hint; ignored.
-        if toks.len() == 1 && parse_color(toks[0], current).is_none() && parse_len(toks[0], ctx).is_some() {
+        // A bare length/angle is a color hint for the next stop.
+        if toks.len() == 1 && parse_color(toks[0], current).is_none() && let Some(l) = stop_len(toks[0]) {
+            if !stops.is_empty() {
+                hint = Some(l);
+            }
             continue;
         }
         let color = parse_color(toks[0], current)?;
         if toks.len() == 1 {
-            stops.push(ColorStop { color, pos: None });
+            stops.push(ColorStop { color, pos: None, hint: hint.take() });
         } else {
             for t in &toks[1..] {
-                let l = parse_len(t, ctx)?;
+                let l = stop_len(t)?;
                 if l == Len::Auto {
                     return None;
                 }
-                stops.push(ColorStop { color, pos: Some(l) });
+                stops.push(ColorStop { color, pos: Some(l), hint: hint.take() });
             }
         }
     }
@@ -236,7 +302,103 @@ pub fn resolve_stops(stops: &[ColorStop], line_len: f32) -> Vec<(f32, Rgba)> {
         }
         i += 1;
     }
-    stops.iter().zip(pos).map(|(s, p)| (p.unwrap(), s.color)).collect()
+    let mut out: Vec<(f32, Rgba)> = Vec::with_capacity(n);
+    for (i, (s, p)) in stops.iter().zip(pos).enumerate() {
+        let p = p.unwrap();
+        if i > 0 && let Some(h) = s.hint {
+            // Color hint: reshape the transition so the midpoint color sits at the hint position.
+            let (p0, c0) = out[out.len() - 1];
+            let hp = match h {
+                Len::Px(v) if line_len > 0.0 => v / line_len,
+                Len::Pct(v) => v / 100.0,
+                _ => (p0 + p) / 2.0,
+            };
+            if p > p0 {
+                let hr = ((hp - p0) / (p - p0)).clamp(0.0, 1.0);
+                const N: usize = 16;
+                for k in 1..N {
+                    let t = k as f32 / N as f32;
+                    let t2 = if hr <= 1e-4 { 1.0 } else if hr >= 1.0 - 1e-4 { 0.0 } else { t.powf(0.5f32.ln() / hr.ln()) };
+                    out.push((p0 + (p - p0) * t, mix_premul(c0, s.color, t2)));
+                }
+            }
+        }
+        out.push((p, s.color));
+    }
+    out
+}
+
+/// Linear interpolation in premultiplied space, returned as straight alpha.
+pub fn mix_premul(a: Rgba, b: Rgba, t: f32) -> Rgba {
+    let al = a.a + (b.a - a.a) * t;
+    let ch = |x: f32, y: f32| x * a.a + (y * b.a - x * a.a) * t;
+    let m = if al > 1e-6 { 1.0 / al } else { 0.0 };
+    Rgba { r: ch(a.r, b.r) * m, g: ch(a.g, b.g) * m, b: ch(a.b, b.b) * m, a: al }
+}
+
+/// Rasterizes a conic gradient into a `w`x`h` CSS-px tile at `scale` device px per CSS px (premultiplied RGBA).
+pub fn conic_pixmap(g: &Gradient, w: f32, h: f32, scale: f32) -> Option<tiny_skia::Pixmap> {
+    let Gradient::Conic { from, pos, stops, repeating } = g else { return None };
+    let (pw, ph) = ((w * scale).ceil().max(1.0) as u32, (h * scale).ceil().max(1.0) as u32);
+    if pw as u64 * ph as u64 > 40_000_000 {
+        return None;
+    }
+    let mut pm = tiny_skia::Pixmap::new(pw, ph)?;
+    let (cx, cy) = (pos.0.resolve(w).unwrap_or(w / 2.0), pos.1.resolve(h).unwrap_or(h / 2.0));
+    let mut st = resolve_stops(stops, 1.0);
+    let (first, last) = (st.first()?.0, st.last()?.0);
+    let rep = *repeating && last - first > 1e-5;
+    if rep {
+        for s in st.iter_mut() {
+            s.0 = (s.0 - first) / (last - first);
+        }
+    }
+    let (lo, hi) = if rep { (0.0, 1.0) } else { (first, last) };
+    let color_at = |f: f32| -> Rgba {
+        let f = if rep { ((f - first) / (last - first)).rem_euclid(1.0) } else { f.max(0.0) };
+        let look = |f: f32| -> Rgba {
+            if f <= lo {
+                return st[0].1;
+            }
+            if f >= hi {
+                return st[st.len() - 1].1;
+            }
+            let mut i = 1;
+            while i < st.len() - 1 && st[i].0 <= f {
+                i += 1;
+            }
+            let (p0, c0) = st[i - 1];
+            let (p1, c1) = st[i];
+            if p1 - p0 < 1e-7 { c1 } else { mix_premul(c0, c1, (f - p0) / (p1 - p0)) }
+        };
+        look(f)
+    };
+    let ss = if (pw as u64 * ph as u64) <= 600_000 { 2 } else { 1 };
+    let data = pm.data_mut();
+    for y in 0..ph {
+        for x in 0..pw {
+            let (mut r, mut gg, mut b, mut a) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
+            for sy in 0..ss {
+                for sx in 0..ss {
+                    let px = (x as f32 + (sx as f32 + 0.5) / ss as f32) / scale - cx;
+                    let py = (y as f32 + (sy as f32 + 0.5) / ss as f32) / scale - cy;
+                    let ang = px.atan2(-py) - from;
+                    let c = color_at(ang.rem_euclid(std::f32::consts::TAU) / std::f32::consts::TAU);
+                    r += c.r * c.a;
+                    gg += c.g * c.a;
+                    b += c.b * c.a;
+                    a += c.a;
+                }
+            }
+            let k = 1.0 / (ss * ss) as f32;
+            let i = ((y * pw + x) * 4) as usize;
+            data[i] = (r * k * 255.0 + 0.5) as u8;
+            data[i + 1] = (gg * k * 255.0 + 0.5) as u8;
+            data[i + 2] = (b * k * 255.0 + 0.5) as u8;
+            data[i + 3] = (a * k * 255.0 + 0.5) as u8;
+        }
+    }
+    Some(pm)
 }
 
 /// Expands stops so that tiny-skia's straight-alpha interpolation approximates CSS premultiplied interpolation.
@@ -301,6 +463,7 @@ pub fn build_shader(g: &Gradient, w: f32, h: f32, ctx: &LenCtx) -> Option<Shader
             }
             LinearGradient::new(start, end, to_skia_stops(&resolved), mode, Transform::identity())
         }
+        Gradient::Conic { .. } => None, // bgclip: rasterized by `conic_pixmap`
         Gradient::Radial { circle, size, pos, stops, repeating } => {
             let cx = pos.0.resolve(w).unwrap_or(w / 2.0);
             let cy = pos.1.resolve(h).unwrap_or(h / 2.0);
@@ -420,15 +583,15 @@ mod tests {
     fn stop_fixup() {
         let c = |r| Rgba { r, g: 0.0, b: 0.0, a: 1.0 };
         let stops = vec![
-            ColorStop { color: c(0.0), pos: None },
-            ColorStop { color: c(0.5), pos: None },
-            ColorStop { color: c(1.0), pos: None },
+            ColorStop { color: c(0.0), pos: None, hint: None },
+            ColorStop { color: c(0.5), pos: None, hint: None },
+            ColorStop { color: c(1.0), pos: None, hint: None },
         ];
         let r = resolve_stops(&stops, 100.0);
         assert_eq!(r.iter().map(|x| x.0).collect::<Vec<_>>(), vec![0.0, 0.5, 1.0]);
         let stops = vec![
-            ColorStop { color: c(0.0), pos: Some(Len::Pct(50.0)) },
-            ColorStop { color: c(1.0), pos: Some(Len::Px(10.0)) },
+            ColorStop { color: c(0.0), pos: Some(Len::Pct(50.0)), hint: None },
+            ColorStop { color: c(1.0), pos: Some(Len::Px(10.0)), hint: None },
         ];
         let r = resolve_stops(&stops, 100.0);
         assert!((r[1].0 - 0.5).abs() < 1e-6); // clamped to be monotonic
