@@ -336,7 +336,7 @@ pub const BLOCKY: &[&str] = &[
 ];
 pub const INLINE_TAGS: &[&str] = &[
     "span", "b", "strong", "i", "em", "u", "a", "code", "small", "mark", "s", "del", "ins", "sub", "sup", "kbd",
-    "samp", "tt", "cite", "dfn", "abbr", "q", "var", "time", "font", "strike",
+    "samp", "tt", "cite", "dfn", "abbr", "q", "var", "time", "font", "strike", "::before", "::after", "::first-letter",
 ];
 
 // ---------------------------------------------------------------------------------------------
