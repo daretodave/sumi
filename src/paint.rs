@@ -16,15 +16,16 @@ use tiny_skia::{
 
 const KAPPA: f32 = 0.552_284_75;
 
-type Radii = [(f32, f32); 4];
+pub(crate) type Radii = [(f32, f32); 4];
 
 pub struct Painter<'a> {
-    tree: &'a mut LayoutTree,
+    pub(crate) tree: &'a mut LayoutTree,
     eng: &'a mut TextEngine,
-    cw: u32,
-    ch: u32,
-    scale: f32,
+    pub(crate) cw: u32,
+    pub(crate) ch: u32,
+    pub(crate) scale: f32,
     images: HashMap<String, Option<Rc<Decoded>>>,
+    pub(crate) x3: crate::transform3d::State, // transform3d: perspective / preserve-3d state
 }
 
 /// Renders the tree to a pixmap of `ceil(size * scale)` pixels.
@@ -33,7 +34,7 @@ pub fn render(tree: &mut LayoutTree, eng: &mut TextEngine, scale: f32) -> Option
     let ch = (tree.height * scale).ceil().max(1.0) as u32;
     let mut pm = Pixmap::new(cw, ch)?;
     let root = tree.root;
-    let mut p = Painter { tree, eng, cw, ch, scale, images: HashMap::new() };
+    let mut p = Painter { tree, eng, cw, ch, scale, images: HashMap::new(), x3: Default::default() };
     p.paint_box(root, &mut pm, Transform::from_scale(scale, scale), None, true);
     Some(pm)
 }
@@ -42,11 +43,11 @@ pub fn render(tree: &mut LayoutTree, eng: &mut TextEngine, scale: f32) -> Option
 // Geometry helpers
 // ---------------------------------------------------------------------------------------------
 
-fn rect_path(x: f32, y: f32, w: f32, h: f32) -> Option<Path> {
+pub(crate) fn rect_path(x: f32, y: f32, w: f32, h: f32) -> Option<Path> {
     Rect::from_xywh(x, y, w.max(0.0), h.max(0.0)).map(PathBuilder::from_rect)
 }
 
-fn rrect_path(x: f32, y: f32, w: f32, h: f32, r: &Radii) -> Option<Path> {
+pub(crate) fn rrect_path(x: f32, y: f32, w: f32, h: f32, r: &Radii) -> Option<Path> {
     if r.iter().all(|&(a, b)| a <= 0.0 || b <= 0.0) {
         return rect_path(x, y, w, h);
     }
@@ -66,7 +67,7 @@ fn rrect_path(x: f32, y: f32, w: f32, h: f32, r: &Radii) -> Option<Path> {
     pb.finish()
 }
 
-fn resolve_radii(s: &Style, w: f32, h: f32) -> Radii {
+pub(crate) fn resolve_radii(s: &Style, w: f32, h: f32) -> Radii {
     let mut r = [(0.0f32, 0.0f32); 4];
     for i in 0..4 {
         let (a, b) = s.radius[i];
@@ -91,7 +92,7 @@ fn resolve_radii(s: &Style, w: f32, h: f32) -> Radii {
     r
 }
 
-fn shrink_radii(r: &Radii, top: f32, right: f32, bottom: f32, left: f32) -> Radii {
+pub(crate) fn shrink_radii(r: &Radii, top: f32, right: f32, bottom: f32, left: f32) -> Radii {
     [
         ((r[0].0 - left).max(0.0), (r[0].1 - top).max(0.0)),
         ((r[1].0 - right).max(0.0), (r[1].1 - top).max(0.0)),
@@ -100,11 +101,11 @@ fn shrink_radii(r: &Radii, top: f32, right: f32, bottom: f32, left: f32) -> Radi
     ]
 }
 
-fn has_radius(r: &Radii) -> bool {
+pub(crate) fn has_radius(r: &Radii) -> bool {
     r.iter().any(|&(a, b)| a > 0.0 && b > 0.0)
 }
 
-fn mask_from_path(base: Option<&Mask>, path: &Path, ts: Transform, w: u32, h: u32) -> Option<Mask> {
+pub(crate) fn mask_from_path(base: Option<&Mask>, path: &Path, ts: Transform, w: u32, h: u32) -> Option<Mask> {
     match base {
         Some(m) => {
             let mut m = m.clone();
@@ -119,7 +120,7 @@ fn mask_from_path(base: Option<&Mask>, path: &Path, ts: Transform, w: u32, h: u3
     }
 }
 
-fn solid(c: Rgba) -> Paint<'static> {
+pub(crate) fn solid(c: Rgba) -> Paint<'static> {
     let mut p = Paint::default();
     p.set_color(c.to_skia());
     p.anti_alias = true;
@@ -195,7 +196,7 @@ impl Painter<'_> {
     }
 
     /// Union of this box's subtree in its local coordinates; `None` if descendants use transforms.
-    fn subtree_bounds(&self, idx: usize, top: bool) -> Option<[f32; 4]> {
+    pub(crate) fn subtree_bounds(&self, idx: usize, top: bool) -> Option<[f32; 4]> {
         let b = &self.tree.boxes[idx];
         if !top && !b.style.transform.is_empty() {
             return None;
@@ -231,13 +232,22 @@ impl Painter<'_> {
         Some([x0, y0, x1, y1])
     }
 
-    fn paint_box(&mut self, idx: usize, target: &mut Pixmap, parent_ts: Transform, clip: Option<&Mask>, is_root: bool) {
+    pub(crate) fn paint_box(&mut self, idx: usize, target: &mut Pixmap, parent_ts: Transform, clip: Option<&Mask>, is_root: bool) {
         let (style, bx, by, bw, bh) = {
             let b = &self.tree.boxes[idx];
             (b.style.clone(), b.x, b.y, b.w, b.h)
         };
         let base = if is_root { parent_ts } else { parent_ts.pre_translate(bx, by) };
-        let ts = self.css_transform(&style, bw, bh, base);
+        // transform3d: elements with 3D / individual transforms or inside a preserve-3d context take a separate path.
+        let needs3 = self.x3.ctx.is_some() || style.ext.as_ref().is_some_and(|e| e.t3.active());
+        let ts = if needs3 {
+            match self.paint_box_3d(idx, target, parent_ts, clip, is_root) {
+                crate::transform3d::Outcome::Affine(t) => t,
+                crate::transform3d::Outcome::Done => return,
+            }
+        } else {
+            self.css_transform(&style, bw, bh, base)
+        };
         if !ts.is_finite() {
             return;
         }
@@ -262,12 +272,13 @@ impl Painter<'_> {
     }
 
     /// `layer_origin` is Some when `target` is an offscreen layer whose top-left sits at that device offset.
-    fn paint_content(&mut self, idx: usize, target: &mut Pixmap, ts: Transform, clip: Option<&Mask>, layer_origin: Option<(i32, i32)>) {
+    pub(crate) fn paint_content(&mut self, idx: usize, target: &mut Pixmap, ts: Transform, clip: Option<&Mask>, layer_origin: Option<(i32, i32)>) {
         let (style, w, h, border, padding, children) = {
             let b = &self.tree.boxes[idx];
             (b.style.clone(), b.w, b.h, b.border, b.padding, b.children.clone())
         };
         let _ = padding;
+        let cur_full = self.x3.cur_full.take(); // transform3d
         let radii = resolve_radii(&style, w, h);
         let (tw, th) = (target.width(), target.height());
 
@@ -279,6 +290,19 @@ impl Painter<'_> {
         };
         let box_clip: Option<&Mask> = rounded_mask.as_ref().or(clip);
 
+        // borders: negative z-index children of a non-stacking-context box paint behind its own background.
+        let early_neg = !style.overflow_hidden
+            && idx != self.tree.root
+            && style.z_index.is_none()
+            && !crate::borders::forms_stacking_context(&style)
+            && children.iter().any(|&c| self.tree.boxes[c].style.z_index.is_some_and(|z| z < 0));
+        if early_neg {
+            let mut neg: Vec<usize> = children.iter().copied().filter(|&c| self.tree.boxes[c].style.z_index.is_some_and(|z| z < 0)).collect();
+            neg.sort_by_key(|&c| self.tree.boxes[c].style.z_index);
+            for c in neg {
+                self.paint_box(c, target, ts, clip, false);
+            }
+        }
         if style.visible && w > 0.0 && h > 0.0 {
             self.paint_outer_shadows(&style, w, h, &radii, target, ts, clip, layer_origin);
             self.paint_background(&style, w, h, border, &radii, target, ts, box_clip, layer_origin);
@@ -307,13 +331,17 @@ impl Painter<'_> {
         }
 
         // Children.
+        if self.x3.skip_children {
+            return; // transform3d: children of a preserve-3d element are painted separately
+        }
         if children.is_empty() {
+            self.paint_outline(&style, w, h, &radii, target, ts, clip); // borders: outline
             return;
         }
         let mut order = children.clone();
         order.sort_by_key(|&c| {
             let s = &self.tree.boxes[c].style;
-            (s.z_index.unwrap_or(0), s.is_positioned() as u8)
+            (s.z_index.unwrap_or(0), (s.is_positioned() || crate::borders::forms_stacking_context(s)) as u8)
         });
         let child_mask: Option<Mask> = if style.overflow_hidden {
             let inner = shrink_radii(&radii, border[0], border[1], border[2], border[3]);
@@ -323,9 +351,21 @@ impl Painter<'_> {
             None
         };
         let child_clip = child_mask.as_ref().or(clip);
+        if let Some(full) = cur_full {
+            self.paint_children_3d(idx, target, full, child_clip); // transform3d
+            self.paint_outline(&style, w, h, &radii, target, ts, clip);
+            return;
+        }
+        let persp = crate::transform3d::parent_perspective(&style, w, h); // transform3d
         for c in order {
+            if early_neg && self.tree.boxes[c].style.z_index.is_some_and(|z| z < 0) {
+                continue;
+            }
+            self.x3.ctx = None;
+            self.x3.persp = persp;
             self.paint_box(c, target, ts, child_clip, false);
         }
+        self.paint_outline(&style, w, h, &radii, target, ts, clip); // borders: outline
     }
 
     // ---- shadows -----------------------------------------------------------------------------
@@ -490,7 +530,7 @@ impl Painter<'_> {
         }
     }
 
-    fn load_image(&mut self, src: &str) -> Option<Rc<Decoded>> {
+    pub(crate) fn load_image(&mut self, src: &str) -> Option<Rc<Decoded>> {
         if let Some(c) = self.images.get(src) {
             return c.clone();
         }
@@ -503,6 +543,9 @@ impl Painter<'_> {
 
     #[allow(clippy::too_many_arguments)]
     fn paint_border(&mut self, s: &Style, w: f32, h: f32, bw: [f32; 4], radii: &Radii, target: &mut Pixmap, ts: Transform, clip: Option<&Mask>) {
+        if self.paint_border_ext(s, w, h, bw, radii, target, ts, clip) {
+            return; // borders: double/groove/ridge/inset/outset, mixed dashed, border-image
+        }
         let active = |i: usize| bw[i] > 0.0 && s.border_style[i] != BorderStyle::None && s.border_color[i].a > 0.0;
         if !(0..4).any(active) {
             return;
@@ -649,7 +692,7 @@ fn paint_image(d: &Decoded, s: &Style, target: &mut Pixmap, ts: Transform, clip:
     let Some(pm) = d.to_pixmap(Some((dev_w, dev_h))) else { return };
     // Local transform only: `fill_path` applies `ts` to the shader (see the background-image code above).
     let t = Transform::from_translate(dx, dy).pre_scale(dw / pm.width() as f32, dh / pm.height() as f32);
-    let quality = FilterQuality::Bilinear;
+    let quality = if s.ext.as_ref().is_some_and(|e| e.pixelated) { FilterQuality::Nearest } else { FilterQuality::Bilinear }; // borders: image-rendering
     let paint = Paint { shader: Pattern::new(pm.as_ref(), SpreadMode::Pad, quality, 1.0, t), anti_alias: true, ..Paint::default() };
     // Visible part: destination rect clipped to the content box.
     let (x0, y0) = (dx.max(cx), dy.max(cy));

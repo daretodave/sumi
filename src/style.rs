@@ -89,6 +89,12 @@ pub enum BorderStyle {
     Solid,
     Dashed,
     Dotted,
+    // borders: extra styles
+    Double,
+    Groove,
+    Ridge,
+    Inset,
+    Outset,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -189,6 +195,8 @@ pub struct Style {
     /// Set when the author specified any flex-container property (used to decide if an inline-only box is a flex container).
     pub flex_props_set: bool,
     pub font_size_explicit: bool,
+    /// borders / transform3d / stacking extension data (allocated on first use)
+    pub ext: Option<Rc<crate::borders::Ext>>,
 }
 
 impl Default for Style {
@@ -255,6 +263,7 @@ impl Default for Style {
             text_ellipsis: false,
             flex_props_set: false,
             font_size_explicit: false,
+            ext: None,
         }
     }
 }
@@ -418,6 +427,7 @@ fn compute_element(cx: &StyleCtx, id: NodeId, parent: &Style) -> Style {
             apply(&mut style, n, v, &lctx);
         }
     }
+    crate::borders::finish(&mut style); // borders: late-bound currentcolor
     style
 }
 
@@ -515,7 +525,12 @@ fn parse_border_width(t: &str, lctx: &LenCtx) -> Option<f32> {
 fn parse_border_style(t: &str) -> Option<BorderStyle> {
     Some(match t.to_ascii_lowercase().as_str() {
         "none" | "hidden" => BorderStyle::None,
-        "solid" | "double" | "groove" | "ridge" | "inset" | "outset" => BorderStyle::Solid,
+        "solid" => BorderStyle::Solid,
+        "double" => BorderStyle::Double,
+        "groove" => BorderStyle::Groove,
+        "ridge" => BorderStyle::Ridge,
+        "inset" => BorderStyle::Inset,
+        "outset" => BorderStyle::Outset,
         "dashed" => BorderStyle::Dashed,
         "dotted" => BorderStyle::Dotted,
         _ => return None,
@@ -768,6 +783,9 @@ fn apply(s: &mut Style, name: &str, value: &str, lctx: &LenCtx) {
     let v = value.trim();
     let lv = v.to_ascii_lowercase();
     let len = |x: &str| parse_len(x, lctx);
+    if crate::borders::apply(s, name, v, lctx) {
+        return; // borders: outline / border-image / 3D transforms / misc
+    }
     match name {
         "display" => {
             s.display = match lv.as_str() {
