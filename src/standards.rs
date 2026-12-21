@@ -1070,6 +1070,10 @@ fn finalize_ifc(cx: &mut Cx, idx: usize) {
             }
             Piece::Text { item, s, e, x, base, .. } => {
                 let it = &d.items[item];
+                // A text block drops leading spaces, which would pull the words left by that much (and leave a double gap
+                // after them). Skip the spaces here and start the piece where the first visible character belongs.
+                let lead = it.text[s..e].len() - it.text[s..e].trim_start_matches(' ').len();
+                let (s, x) = (s + lead, x + (it.pos[s + lead] - it.pos[s]));
                 let text = it.text[s..e].to_string();
                 if text.is_empty() {
                     continue;
