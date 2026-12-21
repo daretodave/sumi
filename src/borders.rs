@@ -590,8 +590,17 @@ impl Painter<'_> {
                 continue;
             }
             let col = s.border_color[i];
-            // region of the whole side (outer edge to inner edge) as a clip mask
-            let side_full = poly_path(poly(i, 0.0, 1.0));
+            // Region of the whole side as a clip mask. Square corners: the band from the outer to the inner edge. Rounded
+            // corners: the border curves inward past that band, so the region is the whole wedge between the two corner
+            // mitre lines, extended until they meet in the middle of the box.
+            let reach = if rounded {
+                let kx = if bw[1] + bw[3] > 0.0 { w / (bw[1] + bw[3]) } else { f32::MAX };
+                let ky = if bw[0] + bw[2] > 0.0 { h / (bw[0] + bw[2]) } else { f32::MAX };
+                kx.min(ky).max(1.0)
+            } else {
+                1.0
+            };
+            let side_full = poly_path(poly(i, 0.0, reach));
             let Some(side_full) = side_full else { continue };
             let side_mask = mask_from_path(clip, &side_full, ts, tw, th);
             // band between fractions fa..fb of this side
@@ -648,8 +657,16 @@ impl Painter<'_> {
                     let (len, closed);
                     if rounded {
                         let (x, y, ww, hh) = rect_at(0.5);
-                        let Some(p) = rrect_path(x, y, ww, hh, &radii_at(0.5)) else { continue };
-                        len = 2.0 * (ww + hh);
+                        let mid = radii_at(0.5);
+                        let Some(p) = rrect_path(x, y, ww, hh, &mid) else { continue };
+                        // true length of the rounded centerline: each corner swaps its two straight pieces for a quarter ellipse
+                        let mut l = 2.0 * (ww + hh);
+                        for &(rx, ry) in mid.iter() {
+                            if rx > 0.0 && ry > 0.0 {
+                                l += std::f32::consts::FRAC_PI_2 * ((rx * rx + ry * ry) / 2.0).sqrt() - (rx + ry);
+                            }
+                        }
+                        len = l.max(1.0);
                         closed = true;
                         pb.push_path(&p);
                     } else {
