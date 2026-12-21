@@ -305,6 +305,11 @@ impl Painter<'_> {
                 BoxKind::Text(block) => {
                     paint_text(block, self.eng, target, ts.pre_translate(cx, cy), box_clip, cwid, scale, layer_origin);
                 }
+                BoxKind::Svg(doc) => {
+                    // svg:
+                    let doc = doc.clone();
+                    crate::svg::paint_doc(&doc, self.eng, &crate::svg::Base::from_style(&style), target, ts, box_clip, (cx, cy, cwid, chei));
+                }
                 BoxKind::Image(Some(d)) => {
                     let d = d.clone();
                     paint_image(&d, &style, target, ts, box_clip, (cx, cy, cwid, chei), scale);
@@ -449,9 +454,13 @@ impl Painter<'_> {
                     }
                 }
                 BgImage::Url(url) => {
-                    let decoded = self.load_image(url);
-                    let Some(d) = decoded else { continue };
-                    let (iw, ih) = (d.w as f32, d.h as f32);
+                    let svg_doc = crate::svg::load_data_uri(url); // svg: vector background
+                    let decoded = if svg_doc.is_some() { None } else { self.load_image(url) };
+                    let (iw, ih) = match (&svg_doc, &decoded) {
+                        (Some(sd), _) => sd.default_size(),
+                        (None, Some(d)) => (d.w as f32, d.h as f32),
+                        _ => continue,
+                    };
                     let (tw_, th_) = match size {
                         BgSize::Auto => (iw, ih),
                         BgSize::Cover => {
@@ -474,7 +483,12 @@ impl Painter<'_> {
                     }
                     let dev = (tw_ * self.scale).ceil().max(1.0) as u32;
                     let dev_h = (th_ * self.scale).ceil().max(1.0) as u32;
-                    let Some(pm) = d.to_pixmap(Some((dev, dev_h))) else { continue };
+                    let pm = match (&svg_doc, &decoded) {
+                        (Some(sd), _) => crate::svg::rasterize(sd, self.eng, dev, dev_h),
+                        (None, Some(d)) => d.to_pixmap(Some((dev, dev_h))),
+                        _ => None,
+                    };
+                    let Some(pm) = pm else { continue };
                     let (pw, ph) = (pm.width() as f32, pm.height() as f32);
                     let tiles = tile_origins(ax, ay, aw, ah, tw_, th_, pos, rep, w, h);
                     for (tx, ty) in tiles {

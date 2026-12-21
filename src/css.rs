@@ -301,7 +301,7 @@ pub struct Rule {
     pub order: usize,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)] // svg: Clone
 pub struct Stylesheet {
     pub rules: Vec<Rule>,
 }
