@@ -47,7 +47,8 @@
 | Feature | What it does |
 |---|---|
 | 🖼 **PNG, GIF and raw frames** | One call renders a PNG. `renderGif` and `renderFrames` animate from `{{t}}` templates (math included), so loops come from HTML and CSS alone. |
-| 🧱 **Real layout** | HTML parsing, the CSS cascade, flexbox (Taffy), text shaping (cosmic-text) and painting (tiny-skia) in one pipeline. Gradients, shadows, transforms, rounded clipping, images. |
+| 🧱 **Real layout** | HTML parsing, the CSS cascade, flexbox and grid (Taffy), text shaping (cosmic-text) and painting (tiny-skia) in one pipeline. Gradients, filters, masks, clip paths, 3D transforms, inline SVG, images. |
+| 🎯 **Checked against Chrome** | A differential test renders 312 snippets in real Chrome and in Sumi; 282 land within 1% of Chrome's pixels. See [Conformance](#conformance). |
 | ⚡ **Small and quick** | About 11 ms for a 1200×630 card natively, a 15 ms cold start, 76 MB RSS in my benchmark. The browser build is about 670 KB compressed. |
 | 🌐 **Runs where you do** | Node (napi, 5 platforms), Rust (`cargo add sumi-render`), the browser (WebAssembly from a CDN), and Cloudflare Workers. |
 | 🔤 **Your fonts** | Inter is bundled; add any TTF/OTF, or build an npm package of fonts in the [font builder](https://sumi.kit.dave.blue/#fonts). |
@@ -196,6 +197,7 @@ empty images).
 | `height` | number | auto | omit for auto height; if given the root is exactly that tall |
 | `scale` | number | 1 | pixel ratio, clamped 0.25..4 |
 | `background` | CSS color | transparent | painted behind the content |
+| `standards` | boolean | `false` | browser semantics: user-agent stylesheet, block and inline layout, margin collapsing, list markers (see [Standards mode](#standards-mode)) |
 | `fonts` | `{name, data: Buffer, weight?, style?}[]` | Inter 400/700 (+italics) bundled | extra static TTF/OTF faces |
 
 Animation functions add `frames`, `frameCount`, `fps` and `loop`: see [Animation](#animation).
@@ -319,30 +321,56 @@ longer LZW runs); Sumi keeps finer palettes and the frame-delta trick only helps
 
 - `div/section/article/header/footer/main/nav/aside/ul/ol/li/p/h1-h6/blockquote/figure/body` are `display:flex;
   flex-direction:column` unless the element holds only inline content (text, `span b strong i em u a code small mark
-  s br ...`): then it is a text container with inline runs and wrapping. An explicit `display:flex` (or any flex
-  container property such as `flex-direction`/`gap`/`align-items`) makes children flex items.
+  s br ...`): then it is a text container with inline runs and wrapping. An explicit `display:flex` or `display:grid`
+  (or any flex container property such as `flex-direction`/`gap`/`align-items`) makes children flex or grid items.
 - `box-sizing` is `content-box` and `flex-shrink` is 1, as in CSS.
 - UA styles: h1-h6 32/24/19/16/13/11px bold with browser margins, `p` margin 16px 0, `ul/ol` padding-left 24px,
-  b/strong bold, i/em italic, u/a underline. No list markers are drawn.
+  b/strong bold, i/em italic, u/a underline. List markers are drawn in standards mode only.
 - Inheritable: color, font-*, line-height, letter-spacing, text-align, text-transform, text-decoration (propagates),
   white-space, text-shadow, word-break.
 - Whitespace collapses; a single space is kept between inline elements and text.
 - Unknown properties and invalid values are ignored; the renderer never throws on malformed HTML/CSS.
 
+### Standards mode
+
+The flex-column default is convenient for cards and is what existing users rely on, so it stays the default. Pass
+`standards: true` to lay the document out the way a browser does:
+
+- a user-agent stylesheet (block and inline display types, `body` margin 8px, em-based heading and paragraph margins,
+  list padding, link colour) and real `html` / `body` elements whose background fills the canvas;
+- block formatting with margin collapsing, `width:auto` fill, `margin:auto` centering, `flow-root`, `display:contents`;
+- inline formatting: text and inline elements flow in line boxes, inline elements take padding, margin, border and
+  background and split across lines, `inline-block` / `inline-flex` / `inline-grid` / `<img>` sit on the baseline,
+  `vertical-align`, per-line `text-align`;
+- `ul` / `ol` markers (disc, circle, square, numbers).
+
+`display:flex` and `display:grid` containers behave the same in both modes. Not in standards mode yet: `float` /
+`clear`, tables, absolutely positioned elements inside inline content.
+
 ## Supported CSS
 
-| area | supported | partial | not yet |
-|---|---|---|---|
-| display | `flex`, `none`, block-ish tags | `block/inline/inline-block` treated as default flow, `grid` falls back to flex | real `grid`, `table` |
-| flex | direction, wrap, justify-content, align-items/self/content, gap/row-gap/column-gap, flex/grow/shrink/basis, order | | |
-| box | width/height/min/max (px, %, em, rem, vw, vh), aspect-ratio, margin/padding (incl. auto margins), box-sizing | | `calc()`, `fit-content` keywords |
-| position | `relative`, `absolute` + top/right/bottom/left/inset, z-index | `fixed`/`sticky` map to absolute/relative | |
-| border | per-side width/color, `solid`, `dashed`, `dotted` (uniform), border-radius (px, %, per-corner, elliptical) | per-side dashed falls back to solid | `double/groove/...`, border-image |
-| background | color, multiple layers, `linear-gradient`, `radial-gradient` (+repeating), `url(data:)`, size/position/repeat | `space/round` repeat act as `repeat` | conic-gradient, background-clip/attachment |
-| effects | opacity, box-shadow (multiple, blur, spread, inset), text-shadow, transform (translate/scale/rotate/skew/matrix) + transform-origin, overflow hidden/clip (rounded) | | filter, mask, clip-path, blend modes, 3D transforms |
-| text | font-family/size/weight/style, line-height, letter-spacing, text-align, text-transform, text-decoration (underline/line-through), white-space, word-break, overflow-wrap, text-overflow: ellipsis, line-clamp, `<br>` | inline-span padding/margin ignored (background is painted) | justify (treated as left), vertical text, bidi beyond shaper defaults, color emoji, variable-font axes, font fallback to system fonts |
-| images | `<img src="data:...">` PNG/JPEG/WebP/GIF, width/height attrs, object-fit/position | | remote URLs (pre-inline them), inline `<svg>` (space reserved, not drawn - TODO) |
-| selectors | tag, `.class`, `#id`, compound, lists, descendant, `>`, `+`, `~`, `[attr]`, `[attr=v]`, `:first-child`, `:last-child`, specificity + `!important` + source order, custom properties with `var()` | | other pseudo-classes, pseudo-elements, `@media`, `@font-face` |
+Everything here is on `main` and ships in 0.2.0. `@davidkit/sumi@0.1.3` and `sumi-render 0.1.3` have the earlier,
+smaller set (flexbox, gradients, shadows, 2D transforms, basic selectors).
+
+| area | supported | partial or not yet |
+|---|---|---|
+| display | `flex`, `grid`, `none`, `contents`; with `standards`: `block`, `inline`, `inline-block`, `inline-flex`, `inline-grid`, `flow-root`, `list-item` | `table`, `float`, multi-column; `inline-flex` / `inline-grid` are block-level in the default mode |
+| flex | direction, wrap, justify-content, align-items/self/content, gap, flex/grow/shrink/basis, order | |
+| grid | `grid-template-columns/rows` (px, %, fr, auto, min/max-content, `minmax()`, `fit-content()`, `repeat()` with auto-fill/auto-fit, named lines), `grid-template-areas`, `grid-area/row/column` (span, negative and named lines), `grid-auto-flow` (dense), `grid-auto-rows/columns`, justify/align/place items, self and content, the `grid` and `grid-template` shorthands | subgrid, masonry, `calc()` inside track sizes |
+| box | width/height/min/max, aspect-ratio, margin/padding (auto margins), box-sizing, logical properties (`inline-size`, `margin-inline`, ...) | |
+| values | `calc()`, `min()`, `max()`, `clamp()`, math functions, `env()`; units px, %, em, rem, vw, vh, vmin, vmax, ch, ex, lh, pt, cm, in, dvh...; `var()` with fallbacks; `inherit` / `initial` / `unset`, `all` | `%` inside `calc()` on auto-sized flex children is estimated; `revert` acts as `initial`; `ch` / `ex` are approximations |
+| colors | hex (3/4/6/8), named, `rgb()`, `hsl()`, `hwb()`, `lab()`, `lch()`, `oklab()`, `oklch()`, `color()`, `color-mix()`, `light-dark()`, `currentColor` | wide-gamut colors are mapped to sRGB |
+| at-rules | `@media` (width, height, aspect-ratio, orientation, resolution, range syntax, and/or/not) against the render size, `@supports`, `@layer`, `@container` size queries, `@font-face` with `data:` sources (TTF, OTF, TTC, WOFF) | `@keyframes` (rendering is static: use the `{{t}}` templates), CSS nesting, `!important` layer reversal, WOFF2, remote font URLs (listed by `font_face_urls()` so you can pre-fetch them) |
+| selectors | tag, `.class`, `#id`, `*`, compound, lists, descendant, `>`, `+`, `~`, every attribute operator with `i`/`s` flags, `:not()`, `:is()`, `:where()`, `:has()`, `:nth-child()` (with `of S`), `:nth-of-type()` and the last/only/first variants, `:empty`, `:root`, form-state pseudo-classes, specificity + `!important` + source order | user-state pseudo-classes (`:hover`, `:focus`, ...) never match, by design |
+| pseudo-elements | `::before` / `::after` as real boxes; `content` strings, `attr()`, `counter()` / `counters()`, quotes; `counter-reset/increment/set`; `::first-letter` (best effort) | `::first-line`, `::marker` styling, `::selection`, `var()` inside `content` |
+| position | `relative`, `absolute`, `fixed` (to the canvas), inset, z-index with stacking contexts and negative z-index | `sticky` acts as `relative`; `fixed` inside a transformed ancestor |
+| border | all styles (`solid`, `dashed`, `dotted`, `double`, `groove`, `ridge`, `inset`, `outset`) per side, border-radius (px, %, per-corner, elliptical), `border-image` (gradients and data images; slice, width, outset, repeat modes), `outline` + `outline-offset` | `outline: auto` draws a plain ring |
+| background | color, multiple layers, `linear-`, `radial-` and `conic-gradient` (+ repeating, color hints, hard stops), `url(data:)`, size/position (3 and 4 values)/repeat (`space`, `round`), `background-clip` (`text`, `padding-box`, `content-box`), `background-origin`, `image-set()` | gradient interpolation is always sRGB |
+| effects | opacity, box-shadow (multiple, blur, spread, inset), text-shadow, `filter` (blur, brightness, contrast, grayscale, hue-rotate, invert, opacity, saturate, sepia, drop-shadow), `backdrop-filter`, `clip-path` (inset, circle, ellipse, polygon, path), `mask-image` (gradients and data images, size/position/repeat/mode/composite), `mix-blend-mode`, `background-blend-mode`, `isolation`, overflow hidden/clip (rounded) | conic gradients as mask images, `mask-clip` / `mask-origin`, SVG filter references (`url(#f)`) on HTML elements |
+| transforms | translate/scale/rotate/skew/matrix, the individual `translate` / `rotate` / `scale` properties, 3D (`perspective`, `rotateX/Y`, `rotate3d`, `translate3d`, `matrix3d`, `perspective-origin`, `backface-visibility`, `preserve-3d` with depth sorting) | intersecting 3D planes are not split |
+| text | font-family/size/weight/style, the `font` shorthand, line-height, letter-spacing, text-align, text-transform, text-decoration (underline/overline/line-through; solid, double, dotted, dashed, wavy; color, thickness, offset), `-webkit-text-stroke`, `paint-order`, `text-wrap: balance`, white-space, word-break, overflow-wrap, text-overflow: ellipsis, line-clamp, `font-feature-settings`, `font-variant-*`, `font-kerning` | `text-align: justify`, `text-indent`, `word-spacing`, hyphenation, variable-font axes, vertical writing, color emoji, system font fallback (only bundled and passed fonts are used) |
+| svg | inline `<svg>`, `<img src="data:image/svg+xml,...">` and SVG backgrounds: shapes, paths (all commands), `<use>` / `<symbol>`, gradients, patterns, `clipPath`, masks, strokes and dashes, transforms, `<text>`, `<image>`, basic filters, `currentColor`, `viewBox` + `preserveAspectRatio`, page CSS reaching into the SVG | markers, `textPath`, the less common filter primitives |
+| images | `<img src="data:...">` PNG/JPEG/WebP/GIF/SVG, width/height attrs, object-fit/position, `image-rendering: pixelated` | remote URLs (pre-inline them) |
 
 ## Architecture
 
@@ -431,14 +459,42 @@ single run per configuration; treat the ratios as indicative. Sumi's first call 
 (about 4 ms) on each worker thread; `render()` calls on the threadpool run in parallel (each thread has its own font
 cache).
 
+## Conformance
+
+`scripts/chrome-diff.mjs` renders each snippet in `test/conformance/` twice, in headless Chrome and in Sumi, with the
+same Inter font, and compares the pixels (`pixelmatch`, threshold 0.1). It writes a side-by-side image per snippet
+(Chrome, Sumi, difference) so a failure can be looked at, not just counted.
+
+```
+node scripts/chrome-diff.mjs test/conformance/*.snippets.mjs
+312 snippets | 282 within 1% of Chrome | 0 errors | median diff 0.01%
+```
+
+| area | within 1% of Chrome |
+|---|---|
+| grid | 31 / 31 |
+| svg | 29 / 29 |
+| backgrounds, gradients, blend modes | 52 / 54 |
+| values, colors, at-rules | 28 / 29 |
+| borders, outline, 3D transforms, stacking | 36 / 39 |
+| filters, clip-path, masks | 37 / 42 |
+| standards mode | 35 / 41 |
+| selectors, pseudo-elements, counters | 19 / 28 |
+| text and fonts | 14 / 18 |
+
+309 of the 312 are within 5%. Most of what is left is sub-pixel text positioning and 1px line-height rounding, not a
+missing feature. These are snippets we wrote, one machine, one Chrome version: treat the number as a regression guard
+and a map of where to look, not as a claim of browser equivalence.
+
 ## Known gaps / roadmap
 
-- `display: grid` (Taffy supports it; style plumbing not done), `calc()`, `@media`, `@font-face`, pseudo-elements
-- filters, masks, clip-path, blend modes, conic gradients
-- inline `<svg>` (currently reserves its box only), color emoji, variable-font axes, system font fallback
-  (only bundled/passed fonts are used; missing glyphs render as .notdef)
-- inline-box padding/margin on spans, `text-align: justify`, per-run text-shadow, list markers
-- writing-mode, RTL/bidi beyond what the shaper provides
+- JavaScript (never), and CSS animations / transitions / `@keyframes` (rendering is one static frame; use the
+  `{{t}}` templates for motion)
+- `float` / `clear`, tables, multi-column layout, native form controls
+- WOFF2 fonts, remote `@font-face` URLs, system font fallback, color emoji (missing glyphs render as .notdef)
+- `text-align: justify`, `text-indent`, `word-spacing`, hyphenation, variable-font axes, vertical writing, RTL/bidi
+  beyond what the shaper provides
+- subgrid, CSS nesting, `::first-line`, `::marker` styling
 - `line-clamp` uses cosmic-text's ellipsizer: the ellipsis lands at the character where the last line is cut, like
   Chrome, but exact placement can differ by a glyph
 

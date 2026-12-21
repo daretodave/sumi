@@ -1,6 +1,6 @@
-//! Sumi: render a subset of HTML + CSS straight to PNG.
+//! Sumi: render HTML + CSS straight to PNG (most static CSS; see the README for the supported list).
 //!
-//! Pipeline: `html` (parse) -> `css` (stylesheets) -> `style` (cascade) -> `layout` (Taffy flexbox,
+//! Pipeline: `html` (parse) -> `css` (stylesheets) -> `style` (cascade) -> `layout` (Taffy flexbox and grid,
 //! `text` measure callback) -> `paint` (tiny-skia) -> PNG.
 //!
 //! ```

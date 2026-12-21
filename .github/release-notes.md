@@ -1,3 +1,18 @@
+## Sumi 0.2.0 (unreleased, on main)
+
+Sumi stops being a small CSS subset. A differential test now renders 312 snippets in real Chrome and in Sumi; 282 are within 1% of Chrome's pixels.
+
+- **Layout:** CSS grid; an opt-in `standards: true` mode with browser block and inline layout, margin collapsing, a user-agent stylesheet and list markers.
+- **Values:** `calc()`, `min()`, `max()`, `clamp()`, modern units and colors (`oklch`, `color-mix()`), `@media`, `@supports`, `@layer`, `@container`.
+- **Selectors:** `:not()`, `:is()`, `:where()`, `:has()`, `:nth-*`, every attribute operator; `::before` / `::after` with counters.
+- **Painting:** conic gradients, `background-clip: text`, blend modes, `filter`, `backdrop-filter`, `clip-path`, masks, every border style, `border-image`, `outline`, 3D transforms.
+- **SVG:** inline `<svg>` and SVG images are drawn by a new built-in SVG engine.
+- **Text:** `@font-face` with `data:` fonts, `text-wrap: balance`, full `text-decoration`, text stroke, OpenType features.
+- **Speed:** blurred shadows are about 40% faster; the OG-card benchmark is unchanged.
+
+Behaviour changes: dashed and dotted borders now use browser dash sizing (denser dashes), and per-side dashed borders are drawn as dashes instead of solid. Everything else in the existing test corpus renders byte-identically.
+
+---
 ## Sumi 0.1.3
 
 Published to npm through Trusted Publishing from GitHub Actions (no stored token), with provenance. Same code as 0.1.2.
