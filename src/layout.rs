@@ -106,6 +106,7 @@ fn to_taffy(s: &Style, replaced_ratio: Option<f32>) -> taffy::Style {
     t.min_size = Size { width: lpa(s.min_width), height: lpa(s.min_height) };
     t.max_size = Size { width: lpa(s.max_width), height: lpa(s.max_height) };
     t.aspect_ratio = s.aspect_ratio.or(replaced_ratio);
+    crate::borders::fix_aspect(s, &mut t); // borders: aspect-ratio with min/max
     t.margin = Rect { top: lpa(s.margin[0]), right: lpa(s.margin[1]), bottom: lpa(s.margin[2]), left: lpa(s.margin[3]) };
     t.padding = Rect { top: lp(s.padding[0]), right: lp(s.padding[1]), bottom: lp(s.padding[2]), left: lp(s.padding[3]) };
     t.border = Rect {
@@ -623,6 +624,7 @@ pub fn build_and_layout(
         bx.padding = [l.padding.top, l.padding.right, l.padding.bottom, l.padding.left];
     }
     let (w, h) = (b.boxes[root].w, b.boxes[root].h);
+    crate::borders::fix_fixed(&mut b.boxes, root, w, h); // borders: position:fixed
     LayoutTree { boxes: b.boxes, root, width: w, height: h }
 }
 

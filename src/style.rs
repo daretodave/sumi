@@ -90,6 +90,12 @@ pub enum BorderStyle {
     Solid,
     Dashed,
     Dotted,
+    // borders: extra styles
+    Double,
+    Groove,
+    Ridge,
+    Inset,
+    Outset,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -199,6 +205,8 @@ pub struct Style {
     pub fx: Option<Rc<crate::filter::Fx>>, // fx:
     /// textfx: stroke, decoration extras, font features, text-wrap.
     pub tfx: crate::textfx::TextFx,
+    /// borders / transform3d / stacking extension data (allocated on first use)
+    pub ext: Option<Rc<crate::borders::Ext>>,
 }
 
 impl Default for Style {
@@ -271,6 +279,7 @@ impl Default for Style {
             grid: None, // grid:
             fx: None, // fx:
             tfx: Default::default(),
+            ext: None,
         }
     }
 }
@@ -456,6 +465,7 @@ fn compute_element(cx: &StyleCtx, id: NodeId, parent: &Style) -> Style {
     if crate::layout::standards::on() {
         crate::layout::standards::record(id, dom.nodes[id].parent, &resolved, &lctx);
     }
+    crate::borders::finish(&mut style); // borders: late-bound currentcolor
     style
 }
 
@@ -553,7 +563,12 @@ fn parse_border_width(t: &str, lctx: &LenCtx) -> Option<f32> {
 fn parse_border_style(t: &str) -> Option<BorderStyle> {
     Some(match t.to_ascii_lowercase().as_str() {
         "none" | "hidden" => BorderStyle::None,
-        "solid" | "double" | "groove" | "ridge" | "inset" | "outset" => BorderStyle::Solid,
+        "solid" => BorderStyle::Solid,
+        "double" => BorderStyle::Double,
+        "groove" => BorderStyle::Groove,
+        "ridge" => BorderStyle::Ridge,
+        "inset" => BorderStyle::Inset,
+        "outset" => BorderStyle::Outset,
         "dashed" => BorderStyle::Dashed,
         "dotted" => BorderStyle::Dotted,
         _ => return None,
@@ -818,6 +833,9 @@ fn apply(s: &mut Style, name: &str, value: &str, lctx: &LenCtx) {
         return; // bgclip:
     }
     let len = |x: &str| parse_len(x, lctx);
+    if crate::borders::apply(s, name, v, lctx) {
+        return; // borders: outline / border-image / 3D transforms / misc
+    }
     match name {
         "display" => {
             s.display = match lv.as_str() {
