@@ -739,8 +739,16 @@ pub fn normalize(list: Vec<(String, String)>, parent: &Style) -> Vec<(String, St
                 font_shorthand(&v, &mut tmp);
                 out.extend(tmp);
             }
-            "place-items" => push("align-items", two(&v).0),
-            "place-self" => push("align-self", two(&v).0),
+            "place-items" => {
+                let (a, b) = two(&v);
+                push("align-items", a);
+                push("justify-items", b); // grid: the inline half matters for grid containers
+            }
+            "place-self" => {
+                let (a, b) = two(&v);
+                push("align-self", a);
+                push("justify-self", b); // grid:
+            }
             "place-content" => {
                 let (a, b) = two(&v);
                 push("align-content", a);
