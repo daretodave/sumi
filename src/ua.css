@@ -1,0 +1,37 @@
+html,body,div,p,h1,h2,h3,h4,h5,h6,ul,ol,li,section,article,header,footer,nav,main,aside,figure,figcaption,blockquote,pre,hr,form,fieldset,dl,dt,dd,address,details,summary,menu,center,legend{display:block}
+head,script,style,title,template,meta,link,base,noscript,area,datalist{display:none}
+span,a,b,i,em,strong,small,big,sub,sup,code,kbd,samp,tt,mark,abbr,label,u,s,del,ins,strike,cite,dfn,q,var,time,font,img,br{display:inline}
+button,select,input,textarea{display:inline-block}
+li{display:list-item}
+body{margin:8px}
+p{margin:1em 0}
+blockquote{margin:1em 40px}
+figure{margin:1em 40px}
+h1{font-size:2em;margin:.67em 0;font-weight:700}
+h2{font-size:1.5em;margin:.83em 0;font-weight:700}
+h3{font-size:1.17em;margin:1em 0;font-weight:700}
+h4{font-size:1em;margin:1.33em 0;font-weight:700}
+h5{font-size:.83em;margin:1.67em 0;font-weight:700}
+h6{font-size:.67em;margin:2.33em 0;font-weight:700}
+ul,ol{margin:1em 0;padding-left:40px}
+ul{list-style-type:disc}
+ol{list-style-type:decimal}
+ul ul,ol ul{list-style-type:circle}
+ul ul ul,ol ul ul,ul ol ul,ol ol ul{list-style-type:square}
+ul ul,ul ol,ol ul,ol ol{margin:0}
+dl{margin:1em 0}
+dd{margin-left:40px}
+pre{font-family:monospace;white-space:pre;margin:1em 0}
+hr{margin:.5em auto;border:1px inset #9a9a9a;overflow:hidden}
+b,strong{font-weight:700}
+i,em,cite,var,dfn,address{font-style:italic}
+u,ins{text-decoration:underline}
+s,strike,del{text-decoration:line-through}
+small{font-size:.8333em}
+big{font-size:1.2em}
+sub{vertical-align:sub;font-size:.8333em}
+sup{vertical-align:super;font-size:.8333em}
+code,kbd,samp,tt{font-family:monospace}
+mark{background-color:#ff0;color:#000}
+a[href]{color:#0000ee;text-decoration:underline}
+fieldset{margin:0 2px;padding:.35em .75em .625em;border:2px solid #c0c0c0}
