@@ -1412,6 +1412,7 @@ impl R<'_> {
                 deco: Default::default(),
                 bg: None,
                 shadows: Rc::new(vec![]),
+                fx: Default::default(), // textfx: field added by the text work
             };
             let mut block = TextBlock::new(vec![Run { text: s.text.clone(), style: rs }], crate::style::TextAlign::Left, WrapMode::None, None, false, s.p.fs.max(1.0), s.p.fs.max(1.0) * 1.2);
             let (w, _) = block.layout(self.eng, None);

@@ -19,14 +19,14 @@ mod fx_paint; // fx:
 
 const KAPPA: f32 = 0.552_284_75;
 
-type Radii = [(f32, f32); 4];
+pub(crate) type Radii = [(f32, f32); 4];
 
 pub struct Painter<'a> {
-    tree: &'a mut LayoutTree,
-    eng: &'a mut TextEngine,
+    pub(crate) tree: &'a mut LayoutTree,
+    pub(crate) eng: &'a mut TextEngine,
     cw: u32,
     ch: u32,
-    scale: f32,
+    pub(crate) scale: f32,
     images: HashMap<String, Option<Rc<Decoded>>>,
 }
 
@@ -45,11 +45,11 @@ pub fn render(tree: &mut LayoutTree, eng: &mut TextEngine, scale: f32) -> Option
 // Geometry helpers
 // ---------------------------------------------------------------------------------------------
 
-fn rect_path(x: f32, y: f32, w: f32, h: f32) -> Option<Path> {
+pub(crate) fn rect_path(x: f32, y: f32, w: f32, h: f32) -> Option<Path> {
     Rect::from_xywh(x, y, w.max(0.0), h.max(0.0)).map(PathBuilder::from_rect)
 }
 
-fn rrect_path(x: f32, y: f32, w: f32, h: f32, r: &Radii) -> Option<Path> {
+pub(crate) fn rrect_path(x: f32, y: f32, w: f32, h: f32, r: &Radii) -> Option<Path> {
     if r.iter().all(|&(a, b)| a <= 0.0 || b <= 0.0) {
         return rect_path(x, y, w, h);
     }
@@ -94,7 +94,7 @@ fn resolve_radii(s: &Style, w: f32, h: f32) -> Radii {
     r
 }
 
-fn shrink_radii(r: &Radii, top: f32, right: f32, bottom: f32, left: f32) -> Radii {
+pub(crate) fn shrink_radii(r: &Radii, top: f32, right: f32, bottom: f32, left: f32) -> Radii {
     [
         ((r[0].0 - left).max(0.0), (r[0].1 - top).max(0.0)),
         ((r[1].0 - right).max(0.0), (r[1].1 - top).max(0.0)),
@@ -107,7 +107,7 @@ fn has_radius(r: &Radii) -> bool {
     r.iter().any(|&(a, b)| a > 0.0 && b > 0.0)
 }
 
-fn mask_from_path(base: Option<&Mask>, path: &Path, ts: Transform, w: u32, h: u32) -> Option<Mask> {
+pub(crate) fn mask_from_path(base: Option<&Mask>, path: &Path, ts: Transform, w: u32, h: u32) -> Option<Mask> {
     match base {
         Some(m) => {
             let mut m = m.clone();
@@ -122,7 +122,7 @@ fn mask_from_path(base: Option<&Mask>, path: &Path, ts: Transform, w: u32, h: u3
     }
 }
 
-fn solid(c: Rgba) -> Paint<'static> {
+pub(crate) fn solid(c: Rgba) -> Paint<'static> {
     let mut p = Paint::default();
     p.set_color(c.to_skia());
     p.anti_alias = true;
@@ -177,7 +177,7 @@ fn mask_mul(a: &mut Mask, b: &Mask) {
 // ---------------------------------------------------------------------------------------------
 
 impl Painter<'_> {
-    fn css_transform(&self, s: &Style, w: f32, h: f32, ts: Transform) -> Transform {
+    pub(crate) fn css_transform(&self, s: &Style, w: f32, h: f32, ts: Transform) -> Transform {
         if s.transform.is_empty() {
             return ts;
         }
@@ -248,7 +248,8 @@ impl Painter<'_> {
         if style.fx.is_some() && self.paint_fx(idx, &style, ts, target, clip) {
             return; // fx:
         }
-        if style.opacity < 1.0 {
+        if style.opacity < 1.0 || style.mix_blend != tiny_skia::BlendMode::SourceOver || style.isolate {
+            // bgclip: mix-blend-mode / isolation also render the subtree as a group
             if style.opacity <= 0.0 {
                 return;
             }
@@ -261,7 +262,7 @@ impl Painter<'_> {
             let Some(mut layer) = Pixmap::new(rw, rh) else { return };
             let lts = ts.post_translate(-(rx as f32), -(ry as f32));
             self.paint_content(idx, &mut layer, lts, None, Some((rx, ry)));
-            let pp = PixmapPaint { opacity: style.opacity, ..PixmapPaint::default() };
+            let pp = PixmapPaint { opacity: style.opacity, blend_mode: style.mix_blend, ..PixmapPaint::default() };
             target.draw_pixmap(rx, ry, layer.as_ref(), &pp, Transform::identity(), clip);
         } else {
             self.paint_content(idx, target, ts, clip, None);
@@ -288,7 +289,11 @@ impl Painter<'_> {
 
         if style.visible && w > 0.0 && h > 0.0 {
             self.paint_outer_shadows(&style, w, h, &radii, target, ts, clip, layer_origin);
-            self.paint_background(&style, w, h, border, &radii, target, ts, box_clip, layer_origin);
+            if crate::bgclip::wants_ext(&style) {
+                self.paint_background_ext(idx, &style, w, h, border, padding, &radii, target, ts, box_clip); // bgclip:
+            } else {
+                self.paint_background(&style, w, h, border, &radii, target, ts, box_clip, layer_origin);
+            }
             self.paint_inset_shadows(&style, w, h, border, &radii, target, ts, box_clip);
             self.paint_border(&style, w, h, border, &radii, target, ts, clip);
         }
@@ -511,7 +516,7 @@ impl Painter<'_> {
         }
     }
 
-    fn load_image(&mut self, src: &str) -> Option<Rc<Decoded>> {
+    pub(crate) fn load_image(&mut self, src: &str) -> Option<Rc<Decoded>> {
         if let Some(c) = self.images.get(src) {
             return c.clone();
         }
@@ -685,7 +690,7 @@ fn paint_image(d: &Decoded, s: &Style, target: &mut Pixmap, ts: Transform, clip:
 // ---------------------------------------------------------------------------------------------
 
 #[allow(clippy::too_many_arguments)]
-fn paint_text(block: &mut TextBlock, eng: &mut TextEngine, target: &mut Pixmap, ts: Transform, clip: Option<&Mask>, width: f32, scale: f32, _lo: Option<(i32, i32)>) {
+pub(crate) fn paint_text(block: &mut TextBlock, eng: &mut TextEngine, target: &mut Pixmap, ts: Transform, clip: Option<&Mask>, width: f32, scale: f32, _lo: Option<(i32, i32)>) {
     if block.is_empty() {
         return;
     }

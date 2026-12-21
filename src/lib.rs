@@ -20,6 +20,7 @@ pub mod clip;
 pub mod atrules;
 pub mod colors;
 pub mod values;
+pub mod bgclip;
 pub mod css;
 pub mod filter;
 pub mod fontface;

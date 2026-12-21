@@ -180,6 +180,10 @@ pub struct Style {
     pub bg_sizes: Vec<BgSize>,
     pub bg_positions: Vec<(Len, Len)>,
     pub bg_repeats: Vec<(bool, bool)>,
+    // bgclip: per-layer clip/origin/blend/space-round extras, mix-blend-mode, isolation.
+    pub bg_ext: Vec<crate::bgclip::BgExt>,
+    pub mix_blend: tiny_skia::BlendMode,
+    pub isolate: bool,
     pub box_shadow: Vec<Shadow>,
     pub transform: Vec<Tf>,
     pub transform_origin: (Len, Len),
@@ -252,6 +256,9 @@ impl Default for Style {
             bg_sizes: vec![],
             bg_positions: vec![],
             bg_repeats: vec![],
+            bg_ext: vec![],
+            mix_blend: tiny_skia::BlendMode::SourceOver,
+            isolate: false,
             box_shadow: vec![],
             transform: vec![],
             transform_origin: (Len::Pct(50.0), Len::Pct(50.0)),
@@ -677,7 +684,7 @@ fn parse_bg_image(v: &str, lctx: &LenCtx, current: Rgba) -> Option<BgImage> {
     if gradient::is_gradient_fn(&name) {
         return gradient::parse_gradient(v, lctx, current).map(BgImage::Gradient);
     }
-    None
+    crate::bgclip::parse_image_set(&name, args) // bgclip: image-set()
 }
 
 fn parse_bg_size(v: &str, lctx: &LenCtx) -> Option<BgSize> {
@@ -754,12 +761,12 @@ fn apply_background_shorthand(s: &mut Style, value: &str, lctx: &LenCtx) {
         for t in split_top(&spaced, ' ') {
             if t == "/" {
                 in_size = true;
-            } else if t.contains('(') && (t.starts_with("url(") || gradient::is_gradient_fn(&t[..t.find('(').unwrap()].to_ascii_lowercase())) {
+            } else if t.contains('(') && (t.starts_with("url(") || crate::bgclip::is_image_token(t) || gradient::is_gradient_fn(&t[..t.find('(').unwrap()].to_ascii_lowercase())) {
                 image = parse_bg_image(t, lctx, s.color);
             } else if t.eq_ignore_ascii_case("none") {
             } else if let Some(r) = parse_bg_repeat(t) {
                 repeat = r;
-            } else if matches!(t.to_ascii_lowercase().as_str(), "scroll" | "fixed" | "local" | "border-box" | "padding-box" | "content-box") {
+            } else if matches!(t.to_ascii_lowercase().as_str(), "scroll" | "fixed" | "local" | "border-box" | "padding-box" | "content-box" | "text") {
             } else if let Some(c) = parse_color(t, s.color) {
                 layer_color = Some(c);
             } else if in_size {
@@ -788,6 +795,7 @@ fn apply_background_shorthand(s: &mut Style, value: &str, lctx: &LenCtx) {
     s.bg_sizes = sizes;
     s.bg_positions = positions;
     s.bg_repeats = repeats;
+    crate::bgclip::shorthand_ext(s, value, lctx); // bgclip:
 }
 
 fn apply(s: &mut Style, name: &str, value: &str, lctx: &LenCtx) {
@@ -801,6 +809,9 @@ fn apply(s: &mut Style, name: &str, value: &str, lctx: &LenCtx) {
         return;
     }
     let lv = v.to_ascii_lowercase();
+    if crate::bgclip::apply_prop(s, name, v, lctx) {
+        return; // bgclip:
+    }
     let len = |x: &str| parse_len(x, lctx);
     match name {
         "display" => {
