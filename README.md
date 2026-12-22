@@ -110,6 +110,32 @@ parse -> cascade -> Taffy flexbox layout -> cosmic-text shaping -> tiny-skia pai
 function. On the OG-card workload this is roughly 15x faster warm and 25-30x faster cold with ~5x less memory
 (numbers below).
 
+## Build tiers
+
+Sumi compiles in three sizes. The default stays small; the larger tiers add the parts of the web platform that cost
+binary size. Each optional area is its own cargo feature, and with default features the output is byte-identical to a
+build that has never heard of them.
+
+| tier | cargo features | adds |
+|---|---|---|
+| **slim** | default | everything in [Supported CSS](#supported-css) |
+| **full** | `full` | `float` / `clear`, tables, multi-column layout, CSS animations (`@keyframes` sampled per frame), the rest of text layout (justify, indent, list styles, synthetic italic and bold), WOFF2 fonts, form controls, newer CSS syntax (nesting, relative colors, `@property`, subgrid) |
+| **max** | `max` | `full` plus a JavaScript engine with a small DOM for inline `<script>`, color emoji, system fonts, automatic hyphenation |
+
+```sh
+cargo build --release                    # slim
+cargo build --release --features full
+cargo build --release --features max
+npm run build:full                       # Node addon, full tier
+npm run build:max                        # Node addon, max tier
+```
+
+`sumi::tier()` returns `"slim"`, `"full"` or `"max"` and `sumi::features()` lists the optional features compiled in. You
+can also pick single features, for example `--features table,css-animation`.
+
+The tiers are being filled in on `main`: `css-animation` is merged, the other areas land as they pass the Chrome
+comparison. Published packages are still the slim set.
+
 ## Install
 
 ```bash
