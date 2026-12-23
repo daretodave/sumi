@@ -207,6 +207,9 @@ pub struct Style {
     pub tfx: crate::textfx::TextFx,
     /// borders / transform3d / stacking extension data (allocated on first use)
     pub ext: Option<Rc<crate::borders::Ext>>,
+    /// multicol: column-*, break-*, orphans/widows (None unless the author set one).
+    #[cfg(feature = "multicol")]
+    pub mcol: Option<Rc<crate::multicol::McolStyle>>,
 }
 
 impl Default for Style {
@@ -280,6 +283,8 @@ impl Default for Style {
             fx: None, // fx:
             tfx: Default::default(),
             ext: None,
+            #[cfg(feature = "multicol")]
+            mcol: None, // multicol:
         }
     }
 }
@@ -819,6 +824,11 @@ fn apply_background_shorthand(s: &mut Style, value: &str, lctx: &LenCtx) {
 }
 
 fn apply(s: &mut Style, name: &str, value: &str, lctx: &LenCtx) {
+    // multicol: columns, column-*, break-*, orphans, widows (`gap` is only observed)
+    #[cfg(feature = "multicol")]
+    if crate::multicol::apply(s, name, value, lctx) {
+        return;
+    }
     // grid: grid-* properties, justify-items/self, place-*
     if crate::grid::apply(s, name, value, lctx) {
         return;

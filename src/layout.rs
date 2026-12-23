@@ -433,6 +433,13 @@ impl<'a> Builder<'a> {
         }
         let kids: Vec<NodeId> = self.dom.nodes[id].children.clone();
         let explicit_flex = style.display == Display::Flex || (style.display == Display::Auto && style.flex_props_set) || style.display == Display::Grid;
+        #[cfg(feature = "multicol")]
+        if crate::multicol::is_container(&style) && !explicit_flex && self.inline_only(&kids) {
+            // multicol: a column container holding only inline content flows its text through the columns
+            if let Some(t) = self.anon_text(&style, &kids) {
+                return Some(self.mc_container(style, vec![t], &tag));
+            }
+        }
         if self.inline_only(&kids) && !explicit_flex {
             let block = self.text_block(&style, &kids);
             return Some(self.make_box(style, BoxKind::Text(block), vec![], &tag, None));
@@ -443,8 +450,28 @@ impl<'a> Builder<'a> {
             st = style.clone();
         }
         let children = self.build_children(&style, &kids, explicit_flex);
+        #[cfg(feature = "multicol")]
+        if crate::multicol::is_container(&style) && !explicit_flex {
+            return Some(self.mc_container(st, children, &tag)); // multicol: wrap the children in column flows
+        }
         Some(self.make_box(st, BoxKind::Container, children, &tag, None))
     }
+
+    /// multicol: a column container whose children are wrapped into flow boxes.
+    #[cfg(feature = "multicol")]
+    fn mc_container(&mut self, style: Rc<Style>, children: Vec<usize>, tag: &str) -> usize {
+        let kinds: Vec<_> = children.iter().map(|&c| crate::multicol::kind_of(&self.boxes[c].style)).collect();
+        let (kids, _) = crate::multicol::wrap(&style, children, &kinds, &mut |st, k, t| self.make_box(st, BoxKind::Container, k, t, None));
+        let idx = self.make_box(style, BoxKind::Container, kids, tag, None);
+        crate::multicol::bind(idx);
+        idx
+    }
+}
+
+/// multicol: text/image measuring for the relayout passes.
+#[cfg(feature = "multicol")]
+pub(crate) fn measure_box_pub(b: &mut LBox, eng: &mut TextEngine, known: Size<Option<f32>>, avail: Size<AvailableSpace>) -> Size<f32> {
+    measure_box(b, eng, known, avail)
 }
 
 struct WsState {
@@ -563,6 +590,8 @@ pub fn build_and_layout(
     eng: &mut TextEngine,
     opts: &BuildOptions,
 ) -> LayoutTree {
+    #[cfg(feature = "multicol")]
+    crate::multicol::reset(); // multicol:
     // flow: standards mode builds and lays out the tree itself
     if standards::on() {
         let (boxes, root) = standards::build_and_layout_std(dom, styles, root_style, eng, opts);
@@ -622,6 +651,14 @@ pub fn build_and_layout(
         bx.h = l.size.height;
         bx.border = [l.border.top, l.border.right, l.border.bottom, l.border.left];
         bx.padding = [l.padding.top, l.padding.right, l.padding.bottom, l.padding.left];
+    }
+    #[cfg(feature = "multicol")]
+    {
+        // multicol: fix column widths/heights, then slice the flows into columns
+        let Builder { tree, boxes, eng, .. } = &mut b;
+        let mut host = crate::multicol::def_host::DefHost { boxes, tree, eng, root: root_node, avail };
+        crate::multicol::layout_passes(&mut host);
+        crate::multicol::slice_all(host.boxes);
     }
     let (w, h) = (b.boxes[root].w, b.boxes[root].h);
     crate::borders::fix_fixed(&mut b.boxes, root, w, h); // borders: position:fixed
