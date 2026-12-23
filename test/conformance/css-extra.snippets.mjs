@@ -111,8 +111,8 @@ const list = [
     html: '<div class="c" style="--theme:dark"><div class="k">dark?</div></div><div class="c"><div class="k">light</div></div>',
     css: '.c{display:block}.k{display:block;height:40px;background:#e5e7eb;font:16px Inter}@container style(--theme: dark){.k{background:#111827;color:#fff}}' },
   { name: 'cx-import-data', width: 300, height: 80,
-    html: '<div class="a">x</div>',
-    css: '@import url("data:text/css,.a%7Bdisplay:block;height:40px;background:%23ec4899%7D");' },
+    // @import is only valid before other rules, so it sits first in its own <style> (the harness prepends rules to `css`).
+    html: '<style>@import url("data:text/css,.a%7Bdisplay:block;height:40px;background:%23ec4899%7D");</style><div class="a">x</div>' },
 
   { name: 'cx-grid-calc', width: 400, height: 120,
     html: '<div class="g"><i></i><i></i><i></i></div>',

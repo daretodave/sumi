@@ -18,6 +18,7 @@ const flag = (n, d) => { const i = args.indexOf(n); if (i < 0) return d; const v
 const OUT = path.resolve(flag('--out', path.join(root, 'chrome-diff-out')));
 const ONLY = flag('--only', null);
 const THRESH = Number(flag('--threshold', 0.1));
+const LOOSE = Number(flag('--loose', 0.35));
 const files = args.filter((a) => !a.startsWith('--'));
 if (!files.length) { console.error('usage: node scripts/chrome-diff.mjs <snippets.mjs...> [--out DIR] [--only NAME]'); process.exit(2); }
 
@@ -70,6 +71,9 @@ for (const f of files) {
         const diff = new PNG({ width: w, height: h });
         const n = pixelmatch(chrome.data, mine.data, diff.data, w, h, { threshold: THRESH });
         row.diffPct = +(100 * n / (w * h)).toFixed(2);
+        // Layout measure: a loose colour threshold ignores glyph stroke-weight differences (Chrome on Windows draws small text
+        // heavier than tiny-skia) but still counts misplaced boxes, different line breaks and wrong colours.
+        row.layoutPct = +(100 * pixelmatch(chrome.data, mine.data, null, w, h, { threshold: LOOSE }) / (w * h)).toFixed(2);
         put(diff, 2 * (w + 10));
       }
       fs.writeFileSync(path.join(OUT, s.name + '.png'), PNG.sync.write(sheet));
@@ -80,9 +84,10 @@ for (const f of files) {
 await browser.close();
 rows.sort((a, b) => (b.diffPct ?? 101) - (a.diffPct ?? 101));
 const pad = (s, n) => String(s).padEnd(n);
-console.log(pad('snippet', 34), pad('file', 24), 'diff%   notes');
-for (const r of rows) console.log(pad(r.name, 34), pad(r.file, 24), pad(r.diffPct ?? '-', 7), r.error ?? '');
+console.log(pad('snippet', 34), pad('file', 24), 'diff%   layout%  notes');
+for (const r of rows) console.log(pad(r.name, 34), pad(r.file, 24), pad(r.diffPct ?? '-', 7), pad(r.layoutPct ?? '-', 8), r.error ?? '');
 const ok = rows.filter((r) => r.diffPct !== null);
 const pass = ok.filter((r) => r.diffPct <= 1).length;
-console.log(`\n${rows.length} snippets | ${pass} within 1% of Chrome | ${rows.length - ok.length} errors | median diff ${ok.length ? ok.map((r) => r.diffPct).sort((a, b) => a - b)[Math.floor(ok.length / 2)] : '-'}%`);
+const lay = ok.filter((r) => r.layoutPct <= 1).length;
+console.log(`\n${rows.length} snippets | ${pass} within 1% of Chrome (strict) | ${lay} within 1% on the layout measure | ${rows.length - ok.length} errors | median diff ${ok.length ? ok.map((r) => r.diffPct).sort((a, b) => a - b)[Math.floor(ok.length / 2)] : '-'}%`);
 fs.writeFileSync(path.join(OUT, 'results.json'), JSON.stringify(rows, null, 2));
