@@ -2,6 +2,10 @@
 
 use crate::css::{Rgba, parse_color, split_function, split_top};
 
+#[cfg(feature = "css-extra")]
+#[path = "cssx_color.rs"]
+pub mod cssx_color; // css-extra: relative colors
+
 type M3 = [[f32; 3]; 3];
 
 fn mul(m: &M3, v: [f32; 3]) -> [f32; 3] {
@@ -357,6 +361,11 @@ fn color_fn(args: &str) -> Option<Rgba> {
 pub fn parse_ext(t: &str, current: Rgba) -> Option<Option<Rgba>> {
     if t.len() < 9 || !t.ends_with(')') {
         return None;
+    }
+    // css-extra: relative color syntax
+    #[cfg(feature = "css-extra")]
+    if let Some(r) = cssx_color::parse_relative(t, current) {
+        return Some(r);
     }
     let (name, args) = split_function(t)?;
     match name.as_str() {

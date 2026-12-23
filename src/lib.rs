@@ -24,6 +24,8 @@ pub mod bgclip;
 pub mod borders;
 pub mod transform3d;
 pub mod css;
+#[cfg(feature = "css-extra")]
+pub mod cssx; // css-extra: nesting, gradient color spaces
 pub mod filter;
 pub mod fontface;
 pub mod gifenc;

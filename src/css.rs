@@ -460,6 +460,12 @@ pub fn parse_into(css: &str, sheet: &mut Stylesheet, order: &mut usize) {
             }
             continue;
         }
+        // css-extra: nested rules
+        #[cfg(feature = "css-extra")]
+        if let Some(n) = crate::cssx::try_rule(css, i, sheet, order) {
+            i = n;
+            continue;
+        }
         let Some(open) = css[i..].find('{') else { break };
         let prelude = &css[i..i + open];
         let body_start = i + open + 1;
