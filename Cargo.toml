@@ -1,6 +1,6 @@
 [package]
 name = "sumi-render"
-version = "0.1.3"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.85"
 description = "Native HTML + CSS to PNG renderer: Taffy flexbox and grid layout, cosmic-text shaping, tiny-skia painting. No browser, no WASM."
@@ -54,8 +54,8 @@ node = ["dep:napi", "dep:napi-derive"]
 # slim (the default feature set): everything in the README's "Supported CSS" table. Small and fast.
 # full: slim + the CSS/HTML features that cost size: floats, tables, multi-column, CSS animations, the rest of text
 #       layout, WOFF2 fonts, form controls, newer CSS syntax.
-# max:  full + the heavy optional pieces: a JavaScript engine with a small DOM, color emoji, system fonts,
-#       hyphenation dictionaries.
+# max:  full + the heavy optional pieces: a JavaScript engine with a small DOM, color emoji, system fonts.
+#       (`hyphenation` is reserved: automatic hyphenation is not implemented yet.)
 # Every feature below must compile to nothing when it is off: with default features the output stays byte-identical.
 float = ["taffy/float_layout"]
 table = []

@@ -1,16 +1,24 @@
-## Sumi 0.2.0 (unreleased, on main)
+## Sumi 0.2.0
 
-Sumi stops being a small CSS subset. A differential test now renders 312 snippets in real Chrome and in Sumi; 282 are within 1% of Chrome's pixels.
+Sumi stops being a small CSS subset, and now comes in three sizes with the same API.
+
+**slim** (`@davidkit/sumi`, the default) gains:
 
 - **Layout:** CSS grid; an opt-in `standards: true` mode with browser block and inline layout, margin collapsing, a user-agent stylesheet and list markers.
 - **Values:** `calc()`, `min()`, `max()`, `clamp()`, modern units and colors (`oklch`, `color-mix()`), `@media`, `@supports`, `@layer`, `@container`.
 - **Selectors:** `:not()`, `:is()`, `:where()`, `:has()`, `:nth-*`, every attribute operator; `::before` / `::after` with counters.
 - **Painting:** conic gradients, `background-clip: text`, blend modes, `filter`, `backdrop-filter`, `clip-path`, masks, every border style, `border-image`, `outline`, 3D transforms.
-- **SVG:** inline `<svg>` and SVG images are drawn by a new built-in SVG engine.
+- **SVG:** inline `<svg>` and SVG images, drawn by a new built-in SVG engine.
 - **Text:** `@font-face` with `data:` fonts, `text-wrap: balance`, full `text-decoration`, text stroke, OpenType features.
 - **Speed:** blurred shadows are about 40% faster; the OG-card benchmark is unchanged.
 
-Behaviour changes: dashed and dotted borders now use browser dash sizing (denser dashes), and per-side dashed borders are drawn as dashes instead of solid. Everything else in the existing test corpus renders byte-identically.
+**full** (`@davidkit/sumi-full`, cargo feature `full`) adds floats, tables, multi-column layout, CSS animations sampled per frame (a plain `@keyframes` spinner becomes a GIF), justified and indented text, list styles, synthetic italic and bold, WOFF2 fonts, form controls, CSS nesting, relative colors, `@property` and `@scope`.
+
+**max** (`@davidkit/sumi-max`, cargo feature `max`) adds inline `<script>` support through a JavaScript engine with a small DOM (opt-in with `scripts: true`, no network, hard limits), color emoji and system fonts.
+
+A differential test renders 587 snippets in real Chrome and in Sumi: 409 are within 1% of Chrome on the strict pixel measure and 535 on the layout measure. See the README for what each measure means and for the list of gaps.
+
+Behaviour changes in slim: dashed and dotted borders use browser dash sizing (denser dashes), and per-side dashed borders are drawn as dashes instead of solid. Everything else in the 0.1 test corpus renders byte-identically.
 
 ---
 ## Sumi 0.1.3

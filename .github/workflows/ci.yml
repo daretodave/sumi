@@ -26,3 +26,26 @@ jobs:
         run: npx napi build --platform --release --features node
       - name: Node tests
         run: npm test
+
+  tiers:
+    # The larger build tiers: every optional feature compiled in must still pass the whole suite.
+    strategy:
+      fail-fast: false
+      matrix:
+        tier: [full, max]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with: { key: 'tier-${{ matrix.tier }}' }
+      - run: npm ci
+      - name: Rust unit tests (${{ matrix.tier }})
+        run: cargo test --features ${{ matrix.tier }}
+      - name: Build native module (${{ matrix.tier }})
+        run: npx napi build --platform --release --features node,${{ matrix.tier }}
+      - name: Node tests
+        run: npm test

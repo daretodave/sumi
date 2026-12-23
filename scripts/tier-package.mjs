@@ -18,7 +18,7 @@ if (tier !== 'slim') {
   const name = `@davidkit/sumi-${tier}`;
   const adds = tier === 'full'
     ? 'floats, tables, multi-column layout, CSS animations, the rest of text layout, WOFF2 fonts, form controls and newer CSS syntax'
-    : 'everything in the full tier plus a JavaScript engine with a small DOM for inline <script>, color emoji, system fonts and automatic hyphenation';
+    : 'everything in the full tier plus a JavaScript engine with a small DOM for inline <script>, color emoji and system fonts';
   pkg.name = name;
   pkg.napi.packageName = name;
   pkg.description = `Sumi, ${tier} tier: native HTML+CSS to PNG for Node (Rust + napi-rs) with ${tier === 'full' ? 'the larger CSS feature set' : 'JavaScript, emoji and system fonts'}. No browser.`;

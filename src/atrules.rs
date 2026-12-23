@@ -513,7 +513,7 @@ fn supports_leaf(leaf: &str) -> bool {
     if name.starts_with("--") {
         return true;
     }
-    if !SUPPORTED.contains(&name.as_str()) {
+    if !SUPPORTED.contains(&name.as_str()) && !tier_supported(name.as_str()) {
         return false;
     }
     match name.as_str() {
@@ -528,4 +528,25 @@ fn supports_leaf(leaf: &str) -> bool {
 
 pub fn eval_supports(prelude: &str) -> bool {
     eval_cond(prelude, &supports_leaf)
+}
+
+/// Properties that only exist when an optional feature is compiled in (the full and max tiers), so `@supports`
+/// answers honestly for the build it runs in.
+fn tier_supported(name: &str) -> bool {
+    let mut hit = false;
+    macro_rules! tier {
+        ($feat:literal, [$($p:literal),* $(,)?]) => {
+            if cfg!(feature = $feat) && [$($p),*].contains(&name) {
+                hit = true;
+            }
+        };
+    }
+    tier!("float", ["float", "clear", "shape-outside", "shape-margin"]);
+    tier!("table", ["border-collapse", "border-spacing", "empty-cells", "caption-side", "table-layout"]);
+    tier!("multicol", ["columns", "column-count", "column-width", "column-rule", "column-rule-width", "column-rule-style", "column-rule-color", "column-fill", "column-span", "break-inside", "break-before", "break-after", "orphans", "widows"]);
+    tier!("css-animation", ["animation", "animation-name", "animation-duration", "animation-delay", "animation-iteration-count", "animation-direction", "animation-fill-mode", "animation-timing-function", "animation-play-state", "transition", "transition-property", "transition-duration", "transition-delay", "transition-timing-function"]);
+    tier!("text-extra", ["font-synthesis", "font-synthesis-weight", "font-synthesis-style", "word-spacing", "text-indent", "tab-size", "text-align-last", "list-style", "list-style-type", "list-style-position"]);
+    tier!("forms", ["accent-color", "appearance", "-webkit-appearance"]);
+    tier!("css-extra", ["zoom", "overflow-clip-margin"]);
+    hit
 }

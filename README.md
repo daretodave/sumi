@@ -48,7 +48,8 @@
 |---|---|
 | 🖼 **PNG, GIF and raw frames** | One call renders a PNG. `renderGif` and `renderFrames` animate from `{{t}}` templates (math included), so loops come from HTML and CSS alone. |
 | 🧱 **Real layout** | HTML parsing, the CSS cascade, flexbox and grid (Taffy), text shaping (cosmic-text) and painting (tiny-skia) in one pipeline. Gradients, filters, masks, clip paths, 3D transforms, inline SVG, images. |
-| 🎯 **Checked against Chrome** | A differential test renders 312 snippets in real Chrome and in Sumi; 282 land within 1% of Chrome's pixels. See [Conformance](#conformance). |
+| 🎯 **Checked against Chrome** | A differential test renders 587 snippets in real Chrome and in Sumi and compares the pixels. See [Conformance](#conformance). |
+| 📦 **Three sizes** | slim by default; `full` adds floats, tables, multi-column, CSS animations and form controls; `max` adds JavaScript, emoji and system fonts. See [Build tiers](#build-tiers). |
 | ⚡ **Small and quick** | About 11 ms for a 1200×630 card natively, a 15 ms cold start, 76 MB RSS in my benchmark. The browser build is about 670 KB compressed. |
 | 🌐 **Runs where you do** | Node (napi, 5 platforms), Rust (`cargo add sumi-render`), the browser (WebAssembly from a CDN), and Cloudflare Workers. |
 | 🔤 **Your fonts** | Inter is bundled; add any TTF/OTF, or build an npm package of fonts in the [font builder](https://sumi.kit.dave.blue/#fonts). |
@@ -112,29 +113,29 @@ function. On the OG-card workload this is roughly 15x faster warm and 25-30x fas
 
 ## Build tiers
 
-Sumi compiles in three sizes. The default stays small; the larger tiers add the parts of the web platform that cost
-binary size. Each optional area is its own cargo feature, and with default features the output is byte-identical to a
-build that has never heard of them.
+Sumi comes in three sizes with the same API. The default stays small; the larger tiers add the parts of the web
+platform that cost binary size. With default features the output is byte-identical to a build without them (checked
+over 620 renders).
 
-| tier | cargo features | adds |
-|---|---|---|
-| **slim** | default | everything in [Supported CSS](#supported-css) |
-| **full** | `full` | `float` / `clear`, tables, multi-column layout, CSS animations (`@keyframes` sampled per frame), the rest of text layout (justify, indent, list styles, synthetic italic and bold), WOFF2 fonts, form controls, newer CSS syntax (nesting, relative colors, `@property`, subgrid) |
-| **max** | `max` | `full` plus a JavaScript engine with a small DOM for inline `<script>`, color emoji, system fonts, automatic hyphenation |
+| tier | npm | cargo features | download per platform | adds |
+|---|---|---|---|---|
+| **slim** | `@davidkit/sumi` | default | about 3.1 MB | everything in [Supported CSS](#supported-css) |
+| **full** | `@davidkit/sumi-full` | `full` | about 3.7 MB | `float` / `clear`, tables, multi-column layout, CSS animations (`@keyframes` sampled per frame), more text layout (justify, indent, list styles, synthetic italic and bold), WOFF2 fonts, form controls, newer CSS syntax (nesting, relative colors, `@property`, `@scope`) |
+| **max** | `@davidkit/sumi-max` | `max` | about 6.5 MB | `full` plus a JavaScript engine with a small DOM for inline `<script>`, color emoji and system fonts |
 
 ```sh
-cargo build --release                    # slim
-cargo build --release --features full
-cargo build --release --features max
-npm run build:full                       # Node addon, full tier
-npm run build:max                        # Node addon, max tier
+npm i @davidkit/sumi          # slim
+npm i @davidkit/sumi-full
+npm i @davidkit/sumi-max
+
+cargo add sumi-render                       # slim
+cargo add sumi-render --features full
+cargo add sumi-render --features max
 ```
 
-`sumi::tier()` returns `"slim"`, `"full"` or `"max"` and `sumi::features()` lists the optional features compiled in. You
-can also pick single features, for example `--features table,css-animation`.
-
-The tiers are being filled in on `main`: `css-animation` is merged, the other areas land as they pass the Chrome
-comparison. Published packages are still the slim set.
+`sumi::tier()` returns `"slim"`, `"full"` or `"max"` and `sumi::features()` lists the optional features compiled in. Single
+features work too, for example `--features table,css-animation`. See [Full and max tiers](#full-and-max-tiers) for what
+each area supports and where it still falls short.
 
 ## Install
 
@@ -223,6 +224,8 @@ empty images).
 | `height` | number | auto | omit for auto height; if given the root is exactly that tall |
 | `scale` | number | 1 | pixel ratio, clamped 0.25..4 |
 | `background` | CSS color | transparent | painted behind the content |
+| `time` | number (seconds) | none | **full tier.** Sample CSS animations at this instant. Without it a still image ignores animations (so an entrance animation cannot hide the content); GIF and frame renders sample frame `i` at `i / fps` automatically |
+| `scripts` | boolean | `false` | **max tier.** Run inline `<script>` elements against a small DOM before layout. No network, hard limits on loops, nodes and time |
 | `standards` | boolean | `false` | browser semantics: user-agent stylesheet, block and inline layout, margin collapsing, list markers (see [Standards mode](#standards-mode)) |
 | `fonts` | `{name, data: Buffer, weight?, style?}[]` | Inter 400/700 (+italics) bundled | extra static TTF/OTF faces |
 
@@ -375,8 +378,7 @@ The flex-column default is convenient for cards and is what existing users rely 
 
 ## Supported CSS
 
-Everything here is on `main` and ships in 0.2.0. `@davidkit/sumi@0.1.3` and `sumi-render 0.1.3` have the earlier,
-smaller set (flexbox, gradients, shadows, 2D transforms, basic selectors).
+This table is the **slim** tier, the default build, as of 0.2.0. The [full and max tiers](#full-and-max-tiers) add to it.
 
 | area | supported | partial or not yet |
 |---|---|---|
@@ -485,42 +487,61 @@ single run per configuration; treat the ratios as indicative. Sumi's first call 
 (about 4 ms) on each worker thread; `render()` calls on the threadpool run in parallel (each thread has its own font
 cache).
 
+## Full and max tiers
+
+| area | feature | tier | works | not yet |
+|---|---|---|---|---|
+| floats | `float` | full | `float`, `clear`, text wrapping around floats, clearfix patterns, shrink-to-fit, `shape-outside` (circle, ellipse, inset, polygon). Standards mode only | a float in the middle of a text run is placed after the text before it; `shape-outside` from images |
+| tables | `table` | full | the `<table>` family and every `display: table*` value in both modes, auto and fixed layout, `colspan` / `rowspan`, separate and collapsed borders, captions, legacy attributes | `<col>` borders in collapsed mode, `border-style: hidden` |
+| multi-column | `multicol` | full | `columns`, `column-count/width/gap/rule/fill`, `column-span: all`, `break-inside` and friends, text continuing across columns | flex, grid and table children are never split; deep nesting |
+| CSS animations | `css-animation` | full | `@keyframes`, the `animation` shorthand and longhands, every easing incl. `cubic-bezier()`, `steps()`, `linear()`, interpolation of lengths, colors, transforms, filters, shadows, SVG properties; sampled with the `time` option or per GIF frame | `transition` (a static render has no state change), `animation-timeline`, mismatched 3D transform lists switch discretely |
+| text | `text-extra` | full | synthetic italic and bold when the face is missing, `font-synthesis`, justify in standards mode, `text-indent`, `word-spacing`, `tab-size`, `text-align-last`, list styles (`list-style-type`, position, `<ol start reversed>`), `<sub>` / `<sup>` | `::first-line`, `::marker` styling, hyphenation, vertical writing, variable-font axes |
+| fonts | `woff2` | full | WOFF2 in `@font-face` `data:` sources and the `fonts` option | font collections |
+| form controls | `forms` | full | `<input>` of every common type, `<textarea>`, `<select>`, `<button>`, `<fieldset>`, `<progress>`, `<meter>`, `<details>`, `<dialog open>`, `accent-color`, `appearance: none`, drawn like Chrome's light theme | the textarea resize grip, exact date and time icons |
+| newer CSS | `css-extra` | full | nesting with `&`, relative color syntax, gradient interpolation spaces (`in oklch`), `@property`, `@scope`, `revert` / `revert-layer`, `@layer` with `!important`, container query units, `style()` queries, `:lang()`, `:dir()`, `zoom` | subgrid, conic gradients as mask images |
+| JavaScript | `script` | max | inline classic and module scripts run in document order before layout: `document` queries, node creation and editing, `innerHTML`, `classList`, `style`, `dataset`, timers and promises on a virtual clock, `console` captured (`sumi::script_log()`) | no network (`fetch` does not exist, by design), no layout geometry (`getBoundingClientRect` returns zeros), no `<canvas>`, scripts inserted at runtime do not run |
+| emoji | `emoji` | max | color glyphs (COLR v0 layers, CBDT and sbix bitmaps), ZWJ and skin-tone sequences, per-glyph font fallback | COLR v1 gradients (drawn flat); no emoji font is bundled, so pass one in `fonts` or use `system-fonts` |
+| system fonts | `system-fonts` | max | the operating system's fonts for named and generic families and for fallback. Native only | not available in WebAssembly |
+
+The JavaScript engine is [Boa](https://github.com/boa-dev/boa); the DOM bindings are Sumi's own. Scripts run with a
+loop limit, a recursion limit, a node cap and a wall-clock budget, with no file, network or host access. Treat it as
+you would any code execution: it is off unless you pass `scripts: true`.
+
 ## Conformance
 
 `scripts/chrome-diff.mjs` renders each snippet in `test/conformance/` twice, in headless Chrome and in Sumi, with the
-same Inter font, and compares the pixels (`pixelmatch`, threshold 0.1). It writes a side-by-side image per snippet
-(Chrome, Sumi, difference) so a failure can be looked at, not just counted.
+same Inter font, and compares the pixels with `pixelmatch`. It writes a side-by-side image per snippet (Chrome, Sumi,
+difference) so a failure can be looked at, not just counted. It reports two measures:
+
+- **strict** (threshold 0.1): any visible difference counts, including how heavily a glyph's strokes are filled in.
+  Chrome on Windows draws small text heavier than tiny-skia does, so a page of 16px body text differs by about 5% here
+  even when every line breaks and sits in exactly the same place.
+- **layout** (threshold 0.35): tolerates stroke weight, still counts misplaced boxes, different line breaks and wrong
+  colors.
 
 ```
-node scripts/chrome-diff.mjs test/conformance/*.snippets.mjs
-312 snippets | 282 within 1% of Chrome | 0 errors | median diff 0.01%
+node scripts/chrome-diff.mjs test/conformance/*.snippets.mjs        (max build)
+587 snippets | 409 within 1% of Chrome (strict) | 535 within 1% on the layout measure | 0 errors | median diff 0.18%
 ```
 
-| area | within 1% of Chrome |
-|---|---|
-| grid | 31 / 31 |
-| svg | 29 / 29 |
-| backgrounds, gradients, blend modes | 52 / 54 |
-| values, colors, at-rules | 28 / 29 |
-| borders, outline, 3D transforms, stacking | 36 / 39 |
-| filters, clip-path, masks | 37 / 42 |
-| standards mode | 35 / 41 |
-| selectors, pseudo-elements, counters | 19 / 28 |
-| text and fonts | 14 / 18 |
+| snippets for | count | strict, within 1% | layout, within 1% |
+|---|---|---|---|
+| slim tier areas | 312 | 284 | 300 |
+| full tier areas | 240 | 105 | 210 |
+| max tier areas | 35 | 20 | 25 |
 
-309 of the 312 are within 5%. Most of what is left is sub-pixel text positioning and 1px line-height rounding, not a
-missing feature. These are snippets we wrote, one machine, one Chrome version: treat the number as a regression guard
-and a map of where to look, not as a claim of browser equivalence.
+The full-tier areas are text-heavy pages (articles around floats, multi-column text, tables), which is why their strict
+score is low while their layout score is not. These are snippets we wrote, on one machine and one Chrome version: treat
+the numbers as a regression guard and a map of where to look, not as a claim of browser equivalence.
 
 ## Known gaps / roadmap
 
-- JavaScript (never), and CSS animations / transitions / `@keyframes` (rendering is one static frame; use the
-  `{{t}}` templates for motion)
-- `float` / `clear`, tables, multi-column layout, native form controls
-- WOFF2 fonts, remote `@font-face` URLs, system font fallback, color emoji (missing glyphs render as .notdef)
-- `text-align: justify`, `text-indent`, `word-spacing`, hyphenation, variable-font axes, vertical writing, RTL/bidi
-  beyond what the shaper provides
-- subgrid, CSS nesting, `::first-line`, `::marker` styling
+- `<canvas>`, network access from scripts, layout geometry in scripts
+- CSS transitions (a single render has no state change), `animation-timeline`
+- hyphenation, vertical writing, variable-font axes, `::first-line`, `::marker` styling
+- subgrid, COLR v1 emoji gradients, a bundled emoji font
+- system font fallback and color emoji need the max tier; missing glyphs render as .notdef otherwise
+- small text is drawn lighter than Chrome draws it on Windows (stroke weight, not position)
 - `line-clamp` uses cosmic-text's ellipsizer: the ellipsis lands at the character where the last line is cut, like
   Chrome, but exact placement can differ by a glyph
 
