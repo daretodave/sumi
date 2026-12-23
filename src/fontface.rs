@@ -152,6 +152,9 @@ pub fn remote_urls(html: &str, css: &str) -> Vec<String> {
 fn to_sfnt(b: Vec<u8>) -> Option<Vec<u8>> {
     match b.get(..4)? {
         b"wOFF" => woff1(&b),
+        #[cfg(feature = "woff2")]
+        b"wOF2" => crate::woff2::decode(&b), // woff2
+        #[cfg(not(feature = "woff2"))]
         b"wOF2" => None,
         [0, 1, 0, 0] | b"OTTO" | b"true" | b"ttcf" => Some(b),
         _ => None,

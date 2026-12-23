@@ -50,6 +50,12 @@ export interface FontOption {
   style?: string
 }
 
+/**
+ * Remote `@font-face` URLs found in the `<style>` blocks of `html` and in `css`, which Sumi never fetches itself.
+ * Fetch them and pass the bytes through the `fonts` render option.
+ */
+export declare function fontFaceUrls(html: string, css?: string | undefined | null): Array<string>
+
 /** Computes the box tree (absolute CSS px) and returns it as a plain object. */
 export declare function layout(html: string, options?: RenderOptions | undefined | null): any
 

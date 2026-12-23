@@ -821,9 +821,13 @@ fn draw_glyphs(lines: &[crate::text::LineInfo], runs: &[crate::text::Run], eng: 
     for line in lines {
         for g in line.glyphs {
             let Some(run) = runs.get(g.metadata) else { continue };
-            let Some(path) = eng.glyph_path(g) else { continue };
             let gx = g.x - line.x_shift + g.font_size * g.x_offset;
             let gy = line.baseline + g.y - g.font_size * g.y_offset;
+            #[cfg(feature = "emoji")]
+            if crate::emoji::draw_color_glyph(eng, g, target, ts.pre_translate(gx, gy), clip, force) {
+                continue; // emoji: COLR / bitmap color glyph
+            }
+            let Some(path) = eng.glyph_path(g) else { continue };
             let paint = solid(force.unwrap_or(run.style.color));
             let gts = ts.pre_translate(gx, gy);
             let stroke = force.is_none() && run.style.fx.stroke_w > 0.0; // textfx: -webkit-text-stroke
