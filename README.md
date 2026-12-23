@@ -1,7 +1,10 @@
 <p align="center"><img src="assets/banner.svg" alt="Sumi: HTML & CSS to PNG, natively" width="100%"></p>
 
 <p align="center">
-  <a href="https://www.npmjs.com/package/@davidkit/sumi"><img alt="npm" src="https://img.shields.io/npm/v/@davidkit/sumi?logo=npm&color=cb3837"></a>
+  <a href="https://www.npmjs.com/package/@davidkit/sumi"><img alt="npm: slim" src="https://img.shields.io/npm/v/@davidkit/sumi?logo=npm&color=34d399&label=slim"></a>
+  <a href="https://www.npmjs.com/package/@davidkit/sumi-full"><img alt="npm: full" src="https://img.shields.io/npm/v/@davidkit/sumi-full?logo=npm&color=ff9a5a&label=full"></a>
+  <a href="https://www.npmjs.com/package/@davidkit/sumi-max"><img alt="npm: max" src="https://img.shields.io/npm/v/@davidkit/sumi-max?logo=npm&color=e8452c&label=max"></a>
+  <a href="https://crates.io/crates/sumi-render"><img alt="crates.io" src="https://img.shields.io/crates/v/sumi-render?logo=rust&color=dea584"></a>
   <a href="https://github.com/daretodave/sumi/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/daretodave/sumi/ci.yml?branch=main&logo=github&label=CI"></a>
   <a href="LICENSE"><img alt="MIT" src="https://img.shields.io/badge/license-MIT-e8452c"></a>
   <img alt="Rust" src="https://img.shields.io/badge/rust-native-dea584?logo=rust&logoColor=white">
@@ -42,6 +45,49 @@
   <a href="https://crates.io/crates/sumi-render">crates.io</a>
 </p>
 
+## 📦 One API, three sizes
+
+<p align="center"><img src="assets/readme/tiers.png" alt="Three cards. slim, 3.1 MB: flexbox, grid, gradients, filters, transforms, inline SVG. full, 3.7 MB: adds floats, tables, multi-column, CSS animations, form controls. max, 6.5 MB: adds inline scripts with a small DOM, color emoji and system fonts." width="100%"></p>
+
+```js
+import { render } from '@davidkit/sumi'        // slim: cards, social images, most static pages
+import { render } from '@davidkit/sumi-full'   // + floats, tables, columns, CSS animations, forms
+import { render } from '@davidkit/sumi-max'    // + inline <script>, color emoji, system fonts
+```
+
+The API is identical in all three, so moving up a tier is a one-word change. Start with slim; move up when a page
+needs something from the next tier. In Rust the same choice is a cargo feature: `--features full` or `--features max`.
+
+### Same HTML, three builds
+
+Each row below is one piece of ordinary HTML and CSS, rendered unchanged by the three published packages. Where a build
+does not have a feature you see what it actually draws instead: a table falls apart into stacked text, a float stops
+wrapping, emoji become empty boxes.
+
+<p align="center"><img src="assets/readme/tier-compare.png" alt="A grid with one column per build. Tables, floats, multi-column text and form controls render correctly in full and max but not in slim. A bar chart built by an inline script and color emoji with a system font render only in max." width="100%"></p>
+
+### A CSS animation becomes a GIF
+
+With the full tier a plain `@keyframes` animation is sampled once per frame. No template placeholders, no JavaScript:
+
+<p align="center"><img src="assets/readme/tier-animation.gif" alt="Two panels showing the same stylesheet with a spinner, bouncing dots and a progress bar. The slim build draws them still; the full build animates them." width="780"></p>
+
+```js
+import { renderGif } from '@davidkit/sumi-full'
+
+const gif = await renderGif('<div class="ring"></div>', {
+  css: `.ring{width:64px;height:64px;border-radius:50%;border:8px solid #eee;border-top-color:#e8452c;
+         animation:spin 2s linear infinite} @keyframes spin{to{transform:rotate(360deg)}}`,
+  width: 200, height: 200, fps: 15, frameCount: 30,   // 30 frames at 15 fps = one 2 s loop
+})
+```
+
+A still `render()` ignores animations unless you pass `time` (in seconds), so an entrance animation can never leave you
+with an invisible card.
+
+<sub>Every picture in this section was drawn by Sumi itself: `node scripts/readme-tiers.mjs` renders the demos with the
+three packages and then uses the max build to lay them out.</sub>
+
 ## ✨ What you get
 
 | Feature | What it does |
@@ -72,7 +118,9 @@ Everything below was drawn by Sumi (these are the hcf examples, which run on it)
 ```mermaid
 flowchart LR
   A[HTML + CSS] --> B[Parse and cascade]
-  B --> C[Flexbox layout<br/>Taffy]
+  A -. max tier .-> J[Run inline scripts<br/>Boa + Sumi's DOM]
+  J -.-> B
+  B --> C[Layout: flexbox, grid, block<br/>Taffy]
   C --> D[Text shaping<br/>cosmic-text]
   D --> E[Paint<br/>tiny-skia]
   E --> F[PNG]
@@ -84,7 +132,7 @@ flowchart LR
 
 | Where | How |
 |---|---|
-| **Node** | `npm i @davidkit/sumi` then `import { render } from '@davidkit/sumi'` |
+| **Node** | `npm i @davidkit/sumi` (or `-full`, `-max`) then `import { render } from '@davidkit/sumi'` |
 | **Rust** | `cargo add sumi-render` then `sumi::render_png(html, &opts)?` |
 | **Browser** | `import Sumi from 'https://cdn.kit.dave.blue/sumi/latest/sumi.js'` then `await Sumi.toDataURL(html, { width: 1200 })` |
 | **Edge** | `https://now.hcf.kit.dave.blue/?html=<h1>Hi</h1>&w=600&h=200` (Sumi inside a Rust Worker) |
@@ -94,8 +142,8 @@ flowchart LR
 
 # Sumi
 
-**HTML + CSS subset straight to PNG, in one native call.** A Rust + napi-rs Node module meant as a faster,
-dependency-light alternative to JS SVG pipelines.
+**HTML + CSS straight to PNG, in one native call.** A Rust + napi-rs Node module meant as a faster,
+dependency-light alternative to JS SVG pipelines and to starting a headless browser for one image.
 
 ```
 HTML+CSS --parse--> DOM --cascade--> styles --Taffy--> boxes --paint (tiny-skia)--> PNG Buffer
@@ -107,7 +155,7 @@ video frames come from the same renderer: `renderGif()` / `renderFrames()` (see 
 ## Why
 
 A typical JS pipeline emits an SVG string that a separate rasterizer then paints, with layout in WASM and shaping in another layer. Sumi does
-parse -> cascade -> Taffy flexbox layout -> cosmic-text shaping -> tiny-skia painting -> PNG inside a single native
+parse -> cascade -> Taffy layout (flexbox, grid, block) -> cosmic-text shaping -> tiny-skia painting -> PNG inside a single native
 function. On the OG-card workload this is roughly 15x faster warm and 25-30x faster cold with ~5x less memory
 (numbers below).
 
