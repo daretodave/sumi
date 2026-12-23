@@ -41,6 +41,8 @@ pub mod style;
 pub mod svg; // svg: inline <svg> / data-URI svg renderer
 pub mod svg_path;
 pub mod text;
+#[cfg(feature = "script")]
+pub mod script; // script: optional inline JavaScript
 pub mod textfx;
 
 #[cfg(feature = "node")]
@@ -64,11 +66,13 @@ pub struct Options {
     pub fonts: Vec<FontInput>,
     /// Browser semantics (UA stylesheet, block layout, inline formatting). Default `false` keeps the Satori-style model.
     pub standards: bool,
+    /// Run inline `<script>` elements before styling (needs the `script` cargo feature; ignored otherwise).
+    pub scripts: bool,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Options { css: String::new(), width: 1200.0, height: None, scale: 1.0, background: None, fonts: vec![], standards: false }
+        Options { css: String::new(), width: 1200.0, height: None, scale: 1.0, background: None, fonts: vec![], standards: false, scripts: false }
     }
 }
 
@@ -86,6 +90,10 @@ impl Options {
 
 fn build(html_src: &str, opts: &Options, eng: &mut text::TextEngine) -> layout::LayoutTree {
     let mut dom = html::parse(html_src);
+    #[cfg(feature = "script")]
+    if opts.scripts {
+        script::run(&mut dom, opts); // script: run inline scripts before styling
+    }
     // flow: standards mode
     layout::standards::set_on(opts.standards);
     if opts.standards {
@@ -141,6 +149,12 @@ pub fn features() -> Vec<&'static str> {
     }
     f!("float", "table", "multicol", "css-animation", "text-extra", "woff2", "forms", "css-extra", "script", "emoji", "system-fonts", "hyphenation");
     v
+}
+
+/// Console output and script errors of the last render on this thread (`script` feature; needs `Options::scripts`).
+#[cfg(feature = "script")]
+pub fn script_log() -> serde_json::Value {
+    script::log_json()
 }
 
 /// Renders HTML to PNG bytes.
@@ -301,7 +315,15 @@ pub fn render_frames(html_src: &str, opts: &Options, spec: &AnimSpec) -> Result<
 /// Computed box tree as JSON (absolute CSS px coordinates). Useful for tests and debugging.
 pub fn layout_json(html_src: &str, opts: &Options) -> serde_json::Value {
     let opts = opts.normalized();
-    text::with_engine(&opts.fonts, |eng| build(html_src, &opts, eng).to_json())
+    text::with_engine(&opts.fonts, |eng| {
+        #[allow(unused_mut)]
+        let mut v = build(html_src, &opts, eng).to_json();
+        #[cfg(feature = "script")]
+        if opts.scripts {
+            v["scriptLog"] = script::log_json(); // script: console output and errors
+        }
+        v
+    })
 }
 
 /// Fast PNG encoding: fast deflate + `Sub` filter; fully opaque images are stored as RGB.

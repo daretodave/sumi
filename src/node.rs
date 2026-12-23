@@ -33,6 +33,8 @@ pub struct RenderOptions {
     pub fonts: Option<Vec<FontOption>>,
     /// Browser semantics: UA stylesheet, block layout with margin collapsing, inline formatting. Default false.
     pub standards: Option<bool>,
+    /// Run inline `<script>` elements before layout (needs a build with the `script` feature; ignored otherwise).
+    pub scripts: Option<bool>,
 }
 
 fn convert(o: Option<RenderOptions>) -> Options {
@@ -53,6 +55,7 @@ fn convert_with(o: Option<RenderOptions>, mut out: Options) -> Options {
     }
     out.background = o.background;
     out.standards = o.standards.unwrap_or(false);
+    out.scripts = o.scripts.unwrap_or(false);
     for f in o.fonts.unwrap_or_default() {
         out.fonts.push(FontInput {
             name: f.name,
@@ -134,6 +137,8 @@ pub struct AnimationOptions {
     pub fonts: Option<Vec<FontOption>>,
     /// Browser semantics (see `RenderOptions.standards`).
     pub standards: Option<bool>,
+    /// Run inline `<script>` elements (see `RenderOptions.scripts`).
+    pub scripts: Option<bool>,
     /// Explicit HTML per frame (GIF: 1..=120 entries, frames: 1..=600). Overrides `html` and `frameCount`.
     pub frames: Option<Vec<String>>,
     /// Frames to render from the templated `html` (default 24; GIF 2..=120, frames 2..=600).
@@ -164,7 +169,7 @@ fn convert_anim(o: Option<AnimationOptions>, max_fps: f64) -> AnimParams {
     let base = Options { width: 600.0, ..Options::default() };
     let mut spec = AnimSpec::default();
     let Some(a) = o else { return AnimParams { opts: base, spec } };
-    let r = RenderOptions { css: a.css, width: a.width, height: a.height, scale: a.scale, background: a.background, fonts: a.fonts, standards: a.standards };
+    let r = RenderOptions { css: a.css, width: a.width, height: a.height, scale: a.scale, background: a.background, fonts: a.fonts, standards: a.standards, scripts: a.scripts };
     let opts = convert_with(Some(r), base);
     spec.frames = a.frames.filter(|f| !f.is_empty());
     if let Some(n) = a.frame_count {

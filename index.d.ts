@@ -29,6 +29,8 @@ export interface AnimationOptions {
   fonts?: Array<FontOption>
   /** Browser semantics: UA stylesheet, block layout with margin collapsing, inline formatting. Default false. */
   standards?: boolean
+  /** Run inline `<script>` elements before layout (builds with the `script` feature; ignored otherwise). Default false. */
+  scripts?: boolean
   /** Explicit HTML per frame (GIF: 1..=120 entries, frames: 1..=600). Overrides `html` and `frameCount`. */
   frames?: Array<string>
   /** Frames to render from the templated `html` (default 24; GIF 2..=120, frames 2..=600). */
@@ -92,6 +94,8 @@ export interface RenderOptions {
   fonts?: Array<FontOption>
   /** Browser semantics: UA stylesheet, block layout with margin collapsing, inline formatting. Default false. */
   standards?: boolean
+  /** Run inline `<script>` elements before layout (builds with the `script` feature; ignored otherwise). Default false. */
+  scripts?: boolean
 }
 
 /** Renders HTML+CSS to a PNG buffer (blocking). */
