@@ -358,7 +358,10 @@ impl Painter<'_> {
         let mut order = children.clone();
         order.sort_by_key(|&c| {
             let s = &self.tree.boxes[c].style;
-            (s.z_index.unwrap_or(0), (s.is_positioned() || crate::borders::forms_stacking_context(s)) as u8)
+            let k = (s.is_positioned() || crate::borders::forms_stacking_context(s)) as u8;
+            #[cfg(feature = "float")]
+            let k = if k == 1 { 3 } else if crate::float::is_floated(s) { 1 } else if crate::layout::standards::on() && self.tree.boxes[c].tag == "#ifc" { 2 } else { 0 }; // float: block bg < floats < inline content
+            (s.z_index.unwrap_or(0), k)
         });
         let child_mask: Option<Mask> = if style.overflow_hidden {
             let inner = shrink_radii(&radii, border[0], border[1], border[2], border[3]);

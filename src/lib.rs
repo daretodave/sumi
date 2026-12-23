@@ -24,6 +24,8 @@ pub mod bgclip;
 pub mod borders;
 pub mod transform3d;
 pub mod css;
+#[cfg(feature = "float")]
+pub mod float; // float: CSS floats
 pub mod filter;
 pub mod fontface;
 pub mod gifenc;

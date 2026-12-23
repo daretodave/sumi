@@ -201,6 +201,8 @@ pub struct Style {
     pub flex_props_set: bool,
     pub font_size_explicit: bool,
     pub grid: Option<Rc<crate::grid::GridStyle>>, // grid:
+    #[cfg(feature = "float")]
+    pub flt: Option<Rc<crate::float::FloatStyle>>, // float: float / clear / shape-outside
     /// filter / clip-path / mask bundle (None unless the author set one).
     pub fx: Option<Rc<crate::filter::Fx>>, // fx:
     /// textfx: stroke, decoration extras, font features, text-wrap.
@@ -277,6 +279,8 @@ impl Default for Style {
             flex_props_set: false,
             font_size_explicit: false,
             grid: None, // grid:
+            #[cfg(feature = "float")]
+            flt: None, // float:
             fx: None, // fx:
             tfx: Default::default(),
             ext: None,
@@ -819,6 +823,10 @@ fn apply_background_shorthand(s: &mut Style, value: &str, lctx: &LenCtx) {
 }
 
 fn apply(s: &mut Style, name: &str, value: &str, lctx: &LenCtx) {
+    #[cfg(feature = "float")]
+    if crate::float::apply(s, name, value, lctx) {
+        return; // float:
+    }
     // grid: grid-* properties, justify-items/self, place-*
     if crate::grid::apply(s, name, value, lctx) {
         return;

@@ -48,7 +48,7 @@ node = ["dep:napi", "dep:napi-derive"]
 # max:  full + the heavy optional pieces: a JavaScript engine with a small DOM, color emoji, system fonts,
 #       hyphenation dictionaries.
 # Every feature below must compile to nothing when it is off: with default features the output stays byte-identical.
-float = []
+float = ["taffy/float_layout"]
 table = []
 multicol = []
 css-animation = []

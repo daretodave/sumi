@@ -17,6 +17,9 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 use taffy::{AvailableSpace, NodeId as TNode, Size, TaffyTree};
+#[cfg(feature = "float")]
+#[path = "floatlay.rs"]
+mod floatlay; // float:
 
 // ---------------------------------------------------------------------------------------------
 // Mode flag + side table of standards-only properties
@@ -341,6 +344,10 @@ struct Cx<'a, 'b> {
     ifc: HashMap<usize, IfcData>,
     detached: HashMap<usize, Detached>,
     laid: HashMap<usize, (Option<i64>, AR)>,
+    #[cfg(feature = "float")]
+    flt: HashMap<usize, (f32, Vec<crate::float::Excl>)>, // float: exclusions per IFC
+    #[cfg(feature = "float")]
+    has_floats: bool, // float:
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -381,6 +388,8 @@ struct Sd<'a> {
     ifc: HashMap<usize, IfcData>,
     detached: HashMap<usize, Detached>,
     lis: Vec<(usize, NodeId)>,
+    #[cfg(feature = "float")]
+    fl: bool, // float: the document uses float
 }
 
 struct Col {
@@ -452,6 +461,10 @@ impl<'a> Sd<'a> {
         let Some(st) = self.b.styles[id].as_ref() else { return Cls::Skip };
         if st.position == Position::Absolute {
             return Cls::Abs;
+        }
+        #[cfg(feature = "float")]
+        if crate::float::is_floated(st) {
+            return Cls::Block; // float: floats are blockified
         }
         let tag = self.b.dom.tag(id).unwrap_or("");
         match side(id).disp {
@@ -529,6 +542,10 @@ impl<'a> Sd<'a> {
         }
         let ids = std::mem::take(pending);
         if let Some(c) = self.make_ifc(parent, &ids) {
+            #[cfg(feature = "float")]
+            if self.fl {
+                self.patch(c, |t| t.display = taffy::Display::Block); // float: IFC is an in-flow block so floats can sit beside it
+            }
             out.push(c);
         }
     }
@@ -547,7 +564,11 @@ impl<'a> Sd<'a> {
             SD::Flex | SD::InlineFlex | SD::Grid | SD::InlineGrid => {
                 let ch = self.flex_children(&style, &kids);
                 let i = self.mk(style, BoxKind::Container, ch, &tag, None);
-                if matches!(sd, SD::InlineFlex | SD::InlineGrid) {
+                #[cfg(feature = "float")]
+                let keep_margin = crate::float::is_floated(&self.b.boxes[i].style); // float:
+                #[cfg(not(feature = "float"))]
+                let keep_margin = false;
+                if matches!(sd, SD::InlineFlex | SD::InlineGrid) && !keep_margin {
                     self.patch(i, |t| t.margin = taffy::Rect::zero());
                 }
                 Some(i)
@@ -827,6 +848,8 @@ fn atomic_layout(cx: &mut Cx, root: usize, avail: Option<f32>) -> AR {
         _ => AvailableSpace::MaxContent,
     };
     run_tree(cx, &mut det.tree, det.node, Size { width: w_av, height: h_av });
+    #[cfg(feature = "float")]
+    floatlay::settle(cx, &mut det.tree, root, det.node, Size { width: w_av, height: h_av }, &det.members); // float:
     read_members(cx, &det.tree, &det.members);
     cx.b.boxes[root].x = 0.0;
     cx.b.boxes[root].y = 0.0;
@@ -864,10 +887,22 @@ fn lay_lines(cx: &mut Cx, idx: usize, width: Option<f32>) -> Rc<Lay> {
         cx.ifc.insert(idx, d);
         return r;
     }
+    #[cfg(feature = "float")]
+    let fslots = floatlay::slots(cx, idx, width, &atoms, &ars, &d); // float:
+    #[cfg(feature = "float")]
+    let ranges: Vec<(usize, usize)> = match &fslots {
+        Some(s) => s.iter().map(|l| (l.start, l.end)).collect(),
+        None => break_lines(&atoms, width),
+    };
+    #[cfg(not(feature = "float"))]
     let ranges = break_lines(&atoms, width);
     let mut open: Vec<usize> = vec![];
     let mut y = 0.0f32;
-    for (ls, le) in ranges {
+    for (_li, (ls, le)) in ranges.into_iter().enumerate() {
+        #[cfg(feature = "float")]
+        if let Some(s) = fslots.as_ref().and_then(|s| s.get(_li)) {
+            y = y.max(s.y); // float: line pushed below a float
+        }
         let slice = &atoms[ls..le];
         let last_vis = slice.iter().rposition(|a| match a.kind {
             AtomKind::Text { .. } => a.w > 0.0,
@@ -970,6 +1005,11 @@ fn lay_lines(cx: &mut Cx, idx: usize, width: Option<f32>) -> Rc<Lay> {
             (Some(w), TextAlign::Center) if line_w < w => (w - line_w) / 2.0,
             (Some(w), TextAlign::Right) if line_w < w => w - line_w,
             _ => 0.0,
+        };
+        #[cfg(feature = "float")]
+        let off = match fslots.as_ref().and_then(|s| s.get(_li)) {
+            Some(s) => s.x + crate::float::align_off(d.align, s.w, line_w), // float:
+            None => off,
         };
         for p in pieces.iter_mut() {
             match p {
@@ -1199,7 +1239,7 @@ fn add_markers(lis: Vec<(usize, NodeId)>, cx: &mut Cx, root_members: &[usize]) {
 /// Entry point (see the hook in `layout::build_and_layout`): returns the laid-out boxes and the root index.
 pub fn build_and_layout_std(dom: &Dom, styles: &[Option<Rc<Style>>], root_style: &Style, eng: &mut TextEngine, opts: &BuildOptions) -> (Vec<LBox>, usize) {
     let b = Builder { dom, styles, eng, tree: TaffyTree::new(), boxes: vec![], images: HashMap::new() };
-    let mut sd = Sd { b, members: vec![vec![]], ifc: HashMap::new(), detached: HashMap::new(), lis: vec![] };
+    let mut sd = Sd { b, members: vec![vec![]], ifc: HashMap::new(), detached: HashMap::new(), lis: vec![], #[cfg(feature = "float")] fl: floatlay::doc_has_floats(styles) };
 
     let html = dom.nodes[0].children.iter().copied().find(|&i| dom.tag(i) == Some("html"));
     let mut canvas: Option<Rc<Style>> = None;
@@ -1260,9 +1300,13 @@ pub fn build_and_layout_std(dom: &Dom, styles: &[Option<Rc<Style>>], root_style:
     let members = sd.members[0].clone();
     let ifc = std::mem::take(&mut sd.ifc);
     let detached = std::mem::take(&mut sd.detached);
-    let mut cx = Cx { b: &mut sd.b, ifc, detached, laid: HashMap::new() };
+    #[cfg(feature = "float")]
+    let fl = sd.fl;
+    let mut cx = Cx { b: &mut sd.b, ifc, detached, laid: HashMap::new(), #[cfg(feature = "float")] flt: floatlay::new_map(), #[cfg(feature = "float")] has_floats: fl };
     let avail = Size { width: AvailableSpace::Definite(opts.width), height: opts.height.map(AvailableSpace::Definite).unwrap_or(AvailableSpace::MaxContent) };
     run_tree(&mut cx, &mut top, root_node, avail);
+    #[cfg(feature = "float")]
+    floatlay::settle(&mut cx, &mut top, root, root_node, avail, &members); // float:
     read_members(&mut cx, &top, &members);
     finalize_members(&mut cx, &members);
     let lis = std::mem::take(&mut sd.lis);
