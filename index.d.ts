@@ -31,6 +31,8 @@ export interface AnimationOptions {
   standards?: boolean
   /** Sample CSS animations at this fixed time (seconds). Omit: frame `i` is sampled at `i / fps`. */
   time?: number
+  /** Run inline `<script>` elements before layout (builds with the `script` feature; ignored otherwise). Default false. */
+  scripts?: boolean
   /** Explicit HTML per frame (GIF: 1..=120 entries, frames: 1..=600). Overrides `html` and `frameCount`. */
   frames?: Array<string>
   /** Frames to render from the templated `html` (default 24; GIF 2..=120, frames 2..=600). */
@@ -102,6 +104,8 @@ export interface RenderOptions {
   standards?: boolean
   /** Seconds at which CSS animations are sampled (needs the `css-animation` build). Omit to show base styles. */
   time?: number
+  /** Run inline `<script>` elements before layout (builds with the `script` feature; ignored otherwise). Default false. */
+  scripts?: boolean
 }
 
 /** Renders HTML+CSS to a PNG buffer (blocking). */

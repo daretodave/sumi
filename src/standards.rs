@@ -960,19 +960,22 @@ fn lay_lines(cx: &mut Cx, idx: usize, width: Option<f32>) -> Rc<Lay> {
     }
     #[cfg(feature = "float")]
     let fslots = floatlay::slots(cx, idx, width, &atoms, &ars, &d); // float:
+    // Lines beside floats come from the float pass; otherwise plain greedy breaking (with text-indent when compiled in).
     #[cfg(feature = "float")]
-    let ranges: Vec<(usize, usize)> = match &fslots {
-        Some(s) => s.iter().map(|l| (l.start, l.end)).collect(),
-        None => break_lines(&atoms, width),
-    };
+    let float_ranges: Option<Vec<(usize, usize)>> = fslots.as_ref().map(|s| s.iter().map(|l| (l.start, l.end)).collect()); // float:
     #[cfg(not(feature = "float"))]
+    let float_ranges: Option<Vec<(usize, usize)>> = None;
     #[cfg(not(feature = "text-extra"))]
-    let ranges = break_lines(&atoms, width);
+    let ranges = float_ranges.unwrap_or_else(|| break_lines(&atoms, width));
     #[cfg(feature = "text-extra")]
-    let (ranges, line_offs) = match d.tx2.as_deref() {
+    let (ranges, line_offs) = match (float_ranges, d.tx2.as_deref()) {
+        (Some(r), _) => {
+            let o = vec![0.0; r.len()];
+            (r, o)
+        }
         // text-extra: text-indent
-        Some(t) if t.indent != (0.0, 0.0) => indent_ranges(&atoms, width, t),
-        _ => {
+        (None, Some(t)) if t.indent != (0.0, 0.0) => indent_ranges(&atoms, width, t),
+        (None, _) => {
             let r = break_lines(&atoms, width);
             let o = vec![0.0; r.len()];
             (r, o)

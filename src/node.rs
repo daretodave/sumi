@@ -35,6 +35,8 @@ pub struct RenderOptions {
     pub standards: Option<bool>,
     /// Seconds at which CSS animations are sampled (needs the `css-animation` build). Omit to show base styles.
     pub time: Option<f64>,
+    /// Run inline `<script>` elements before layout (needs a build with the `script` feature; ignored otherwise).
+    pub scripts: Option<bool>,
 }
 
 fn convert(o: Option<RenderOptions>) -> Options {
@@ -56,6 +58,7 @@ fn convert_with(o: Option<RenderOptions>, mut out: Options) -> Options {
     out.background = o.background;
     out.standards = o.standards.unwrap_or(false);
     out.time = o.time.map(|t| t as f32);
+    out.scripts = o.scripts.unwrap_or(false);
     for f in o.fonts.unwrap_or_default() {
         out.fonts.push(FontInput {
             name: f.name,
@@ -139,6 +142,8 @@ pub struct AnimationOptions {
     pub standards: Option<bool>,
     /// Sample CSS animations at this fixed time (seconds). Omit: frame `i` is sampled at `i / fps`.
     pub time: Option<f64>,
+    /// Run inline `<script>` elements (see `RenderOptions.scripts`).
+    pub scripts: Option<bool>,
     /// Explicit HTML per frame (GIF: 1..=120 entries, frames: 1..=600). Overrides `html` and `frameCount`.
     pub frames: Option<Vec<String>>,
     /// Frames to render from the templated `html` (default 24; GIF 2..=120, frames 2..=600).
@@ -170,6 +175,7 @@ fn convert_anim(o: Option<AnimationOptions>, max_fps: f64) -> AnimParams {
     let mut spec = AnimSpec::default();
     let Some(a) = o else { return AnimParams { opts: base, spec } };
     let r = RenderOptions { css: a.css, width: a.width, height: a.height, scale: a.scale, background: a.background, fonts: a.fonts, standards: a.standards, time: a.time };
+    let r = RenderOptions { css: a.css, width: a.width, height: a.height, scale: a.scale, background: a.background, fonts: a.fonts, standards: a.standards, scripts: a.scripts };
     let opts = convert_with(Some(r), base);
     spec.frames = a.frames.filter(|f| !f.is_empty());
     if let Some(n) = a.frame_count {
