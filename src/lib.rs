@@ -29,6 +29,8 @@ pub mod cssanim; // css-animation: @keyframes sampled at `Options::time`
 #[cfg(feature = "float")]
 pub mod float; // float: CSS floats
 pub mod filter;
+#[cfg(feature = "forms")]
+pub mod forms; // forms: form controls and built-in widgets
 pub mod fontface;
 pub mod gifenc;
 pub mod gradient;
@@ -113,7 +115,11 @@ fn build(html_src: &str, opts: &Options, eng: &mut text::TextEngine) -> layout::
     cssanim::begin(opts.time); // css-animation: keyframe registry + sampling time
     atrules::begin(opts.width, opts.height.unwrap_or(630.0), opts.scale); // values: media viewport
     fontface::register(&css_src, eng); // fontface: @font-face data: sources
+    #[cfg(feature = "forms")]
+    let css_src = forms::prepare_css(&css_src); // forms: ::placeholder and friends map onto synthetic parts
     let sheet = css::parse_stylesheet(&css_src);
+    #[cfg(feature = "forms")]
+    forms::expand(&mut dom, &sheet, opts.standards); // forms: controls become boxes with synthetic parts
     pseudo::expand(&mut dom, &sheet); // pseudo: ::before/::after boxes + counters
     svg::set_outer_sheet(&dom, &sheet); // svg: page CSS applies to inline <svg> descendants
     let root_style = style::Style { font_family: Rc::new(vec![eng.default_family.clone()]), ..style::Style::default() };
