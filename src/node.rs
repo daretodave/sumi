@@ -174,8 +174,7 @@ fn convert_anim(o: Option<AnimationOptions>, max_fps: f64) -> AnimParams {
     let base = Options { width: 600.0, ..Options::default() };
     let mut spec = AnimSpec::default();
     let Some(a) = o else { return AnimParams { opts: base, spec } };
-    let r = RenderOptions { css: a.css, width: a.width, height: a.height, scale: a.scale, background: a.background, fonts: a.fonts, standards: a.standards, time: a.time };
-    let r = RenderOptions { css: a.css, width: a.width, height: a.height, scale: a.scale, background: a.background, fonts: a.fonts, standards: a.standards, scripts: a.scripts };
+    let r = RenderOptions { css: a.css, width: a.width, height: a.height, scale: a.scale, background: a.background, fonts: a.fonts, standards: a.standards, time: a.time, scripts: a.scripts };
     let opts = convert_with(Some(r), base);
     spec.frames = a.frames.filter(|f| !f.is_empty());
     if let Some(n) = a.frame_count {
