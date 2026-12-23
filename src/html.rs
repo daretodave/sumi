@@ -182,6 +182,8 @@ pub fn parse(input: &str) -> Dom {
                 }
             }
 
+            #[cfg(feature = "table")]
+            crate::layout::table::implied_end_tags(&dom, &mut stack, &tag); // table: td/th/tr/thead/tbody/tfoot end tags
             let parent = *stack.last().unwrap();
             let is_void = VOID.contains(&tag.as_str());
             let id = dom.push(parent, NodeKind::Element { tag: tag.clone(), attrs });
