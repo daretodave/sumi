@@ -24,6 +24,8 @@ pub mod bgclip;
 pub mod borders;
 pub mod transform3d;
 pub mod css;
+#[cfg(feature = "css-animation")]
+pub mod cssanim; // css-animation: @keyframes sampled at `Options::time`
 pub mod filter;
 pub mod fontface;
 pub mod gifenc;
@@ -64,11 +66,14 @@ pub struct Options {
     pub fonts: Vec<FontInput>,
     /// Browser semantics (UA stylesheet, block layout, inline formatting). Default `false` keeps the Satori-style model.
     pub standards: bool,
+    /// Seconds at which CSS animations are sampled. `None`: animations are not applied (still renders); GIF/frames
+    /// then sample frame `i` at `i / fps`. Needs the `css-animation` feature, ignored otherwise.
+    pub time: Option<f32>,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Options { css: String::new(), width: 1200.0, height: None, scale: 1.0, background: None, fonts: vec![], standards: false }
+        Options { css: String::new(), width: 1200.0, height: None, scale: 1.0, background: None, fonts: vec![], standards: false, time: None }
     }
 }
 
@@ -100,6 +105,8 @@ fn build(html_src: &str, opts: &Options, eng: &mut text::TextEngine) -> layout::
         }
     }
     css_src.push_str(&opts.css);
+    #[cfg(feature = "css-animation")]
+    cssanim::begin(opts.time); // css-animation: keyframe registry + sampling time
     atrules::begin(opts.width, opts.height.unwrap_or(630.0), opts.scale); // values: media viewport
     fontface::register(&css_src, eng); // fontface: @font-face data: sources
     let sheet = css::parse_stylesheet(&css_src);
@@ -215,13 +222,28 @@ fn render_each(
         let c = anim::fill_frame(&opts.css, &vars)?;
         filled.push((h, c));
     }
+    // css-animation: without an explicit time, frame i samples the CSS animations at i / fps seconds
+    #[cfg(feature = "css-animation")]
+    let times: Vec<Option<f32>> = {
+        let has = opts.time.is_none() && filled.iter().any(|(h, c)| cssanim::mentions_keyframes(h) || cssanim::mentions_keyframes(c));
+        (0..n).map(|i| if has { Some((i as f64 / fps) as f32) } else { opts.time }).collect()
+    };
     text::with_engine(&opts.fonts, |eng| {
         let mut last: Option<tiny_skia::Pixmap> = None;
         let mut size = (0, 0);
         for i in 0..n {
-            let same = i > 0 && filled[i] == filled[i - 1];
+            #[allow(unused_mut)]
+            let mut same = i > 0 && filled[i] == filled[i - 1];
+            #[cfg(feature = "css-animation")]
+            if i > 0 && times[i] != times[i - 1] {
+                same = false;
+            }
             if !same || last.is_none() {
                 let mut o = opts.clone();
+                #[cfg(feature = "css-animation")]
+                {
+                    o.time = times[i];
+                }
                 o.css = filled[i].1.clone();
                 let mut tree = build(&filled[i].0, &o, eng);
                 if let Some(h) = o.height {

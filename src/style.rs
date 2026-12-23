@@ -426,6 +426,14 @@ fn compute_element(cx: &StyleCtx, id: NodeId, parent: &Style) -> Style {
     if let Some(c) = custom {
         style.custom = Rc::new(c);
     }
+    // css-animation: animated custom properties (discrete)
+    #[cfg(feature = "css-animation")]
+    if crate::cssanim::active() {
+        let pairs: Vec<(&str, &str)> = decls.iter().map(|(_, _, _, d)| (d.name.as_str(), d.value.as_str())).collect();
+        if let Some(c) = crate::cssanim::custom(&pairs, &style.custom) {
+            style.custom = Rc::new(c);
+        }
+    }
     let resolved: Vec<(String, String)> = decls
         .iter()
         .filter(|(_, _, _, d)| !d.name.starts_with("--"))
@@ -439,6 +447,9 @@ fn compute_element(cx: &StyleCtx, id: NodeId, parent: &Style) -> Style {
     let resolved = values::normalize(resolved, parent); // values: shorthand expansion
     let bx = values::containing_box(dom, id);
     let mut lctx = LenCtx { font_size: parent.font_size, root_font_size: cx.root_style.font_size, vw: cx.vw, vh: cx.vh };
+    // css-animation: sampled keyframe values override the cascaded declarations
+    #[cfg(feature = "css-animation")]
+    let resolved = crate::cssanim::apply(resolved, parent, &lctx, bx, &style.custom);
     // font-size first, so that em units elsewhere resolve against the element's own size.
     for (_, v) in resolved.iter().filter(|(n, _)| n == "font-size") {
         let v = values::math("font-size", v, &lctx, bx); // values: calc()/units
@@ -469,7 +480,7 @@ fn compute_element(cx: &StyleCtx, id: NodeId, parent: &Style) -> Style {
     style
 }
 
-fn substitute_vars(v: &str, vars: &HashMap<String, String>, depth: u32) -> Option<String> {
+pub(crate) fn substitute_vars(v: &str, vars: &HashMap<String, String>, depth: u32) -> Option<String> {
     if depth > 8 {
         return None;
     }

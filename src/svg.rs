@@ -85,6 +85,8 @@ impl SvgDoc {
         for (_, _, _, d) in ds {
             a.insert(d.name, d.value);
         }
+        #[cfg(feature = "css-animation")]
+        crate::cssanim::apply_attrs(&mut a); // css-animation: keyframe values for svg descendants
         let idx = self.nodes.len();
         if let Some(i) = a.get("id") {
             self.ids.entry(i.clone()).or_insert(idx);

@@ -438,6 +438,12 @@ pub fn parse_into(css: &str, sheet: &mut Stylesheet, order: &mut usize) {
                 i = n;
                 continue;
             }
+            // css-animation: @keyframes
+            #[cfg(feature = "css-animation")]
+            if let Some(n) = crate::cssanim::try_keyframes(css, i) {
+                i = n;
+                continue;
+            }
             // Skip the at-rule: either `...;` or a `{ ... }` block (balanced).
             let mut depth = 0;
             while i < b.len() {

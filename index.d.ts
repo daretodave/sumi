@@ -29,6 +29,8 @@ export interface AnimationOptions {
   fonts?: Array<FontOption>
   /** Browser semantics: UA stylesheet, block layout with margin collapsing, inline formatting. Default false. */
   standards?: boolean
+  /** Sample CSS animations at this fixed time (seconds). Omit: frame `i` is sampled at `i / fps`. */
+  time?: number
   /** Explicit HTML per frame (GIF: 1..=120 entries, frames: 1..=600). Overrides `html` and `frameCount`. */
   frames?: Array<string>
   /** Frames to render from the templated `html` (default 24; GIF 2..=120, frames 2..=600). */
@@ -92,6 +94,8 @@ export interface RenderOptions {
   fonts?: Array<FontOption>
   /** Browser semantics: UA stylesheet, block layout with margin collapsing, inline formatting. Default false. */
   standards?: boolean
+  /** Seconds at which CSS animations are sampled (needs the `css-animation` build). Omit to show base styles. */
+  time?: number
 }
 
 /** Renders HTML+CSS to a PNG buffer (blocking). */
