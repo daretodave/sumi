@@ -212,6 +212,9 @@ pub struct Style {
     /// table: display type and table properties (None for non-table boxes).
     #[cfg(feature = "table")]
     pub tbl: Option<Rc<crate::layout::table::TblStyle>>,
+    /// multicol: column-*, break-*, orphans/widows (None unless the author set one).
+    #[cfg(feature = "multicol")]
+    pub mcol: Option<Rc<crate::multicol::McolStyle>>,
 }
 
 impl Default for Style {
@@ -289,6 +292,8 @@ impl Default for Style {
             ext: None,
             #[cfg(feature = "table")]
             tbl: None, // table:
+            #[cfg(feature = "multicol")]
+            mcol: None, // multicol:
         }
     }
 }
@@ -846,6 +851,11 @@ fn apply(s: &mut Style, name: &str, value: &str, lctx: &LenCtx) {
     #[cfg(feature = "float")]
     if crate::float::apply(s, name, value, lctx) {
         return; // float:
+    }
+    // multicol: columns, column-*, break-*, orphans, widows (`gap` is only observed)
+    #[cfg(feature = "multicol")]
+    if crate::multicol::apply(s, name, value, lctx) {
+        return;
     }
     // grid: grid-* properties, justify-items/self, place-*
     if crate::grid::apply(s, name, value, lctx) {

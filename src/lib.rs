@@ -37,6 +37,8 @@ pub mod html;
 pub mod img;
 pub mod layout;
 pub mod mask;
+#[cfg(feature = "multicol")]
+pub mod multicol; // multicol: column layout and fragmentation
 pub mod paint;
 pub mod pseudo;
 pub mod selectors;

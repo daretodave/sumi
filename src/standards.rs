@@ -588,7 +588,15 @@ impl<'a> Sd<'a> {
             }
             _ => {
                 let ch = self.block_children(&style, &kids);
+                #[cfg(feature = "multicol")]
+                let mc = crate::multicol::is_container(&style) && self.members.len() == 1;
+                #[cfg(feature = "multicol")]
+                let ch = if mc { self.mc_wrap(&style, ch) } else { ch }; // multicol:
                 let i = self.mk(style, BoxKind::Container, ch, &tag, None);
+                #[cfg(feature = "multicol")]
+                if mc {
+                    crate::multicol::bind(i);
+                }
                 let bfc = matches!(sd, SD::FlowRoot | SD::InlineBlock);
                 self.patch(i, |t| {
                     t.display = taffy::Display::Block;
@@ -603,6 +611,17 @@ impl<'a> Sd<'a> {
                 Some(i)
             }
         }
+    }
+
+    /// multicol: wraps the children of a column container into flow boxes (block display).
+    #[cfg(feature = "multicol")]
+    fn mc_wrap(&mut self, style: &Rc<Style>, ch: Vec<usize>) -> Vec<usize> {
+        let kinds: Vec<_> = ch.iter().map(|&c| crate::multicol::kind_of(&self.b.boxes[c].style)).collect();
+        let (kids, created) = crate::multicol::wrap(style, ch, &kinds, &mut |st, k, t| self.mk(st, BoxKind::Container, k, t, None));
+        for c in created {
+            self.patch(c, |t| t.display = taffy::Display::Block);
+        }
+        kids
     }
 
     // ---- inline formatting context ----
@@ -1328,8 +1347,46 @@ pub fn build_and_layout_std(dom: &Dom, styles: &[Option<Rc<Style>>], root_style:
     floatlay::settle(&mut cx, &mut top, root, root_node, avail, &members); // float:
     read_members(&mut cx, &top, &members);
     finalize_members(&mut cx, &members);
+    #[cfg(feature = "multicol")]
+    {
+        // multicol: column widths, break positions and heights (re-runs layout)
+        let mut host = McHost { cx: &mut cx, top: &mut top, root: root_node, avail, members: &members };
+        crate::multicol::layout_passes(&mut host);
+    }
     let lis = std::mem::take(&mut sd.lis);
     add_markers(lis, &mut cx, &members);
+    #[cfg(feature = "multicol")]
+    crate::multicol::slice_all(&mut cx.b.boxes); // multicol: split the flows into columns
     let boxes = std::mem::take(&mut cx.b.boxes);
     (boxes, root)
+}
+
+// multicol: host for the column passes (re-runs layout and refreshes the line boxes of every IFC)
+#[cfg(feature = "multicol")]
+struct McHost<'a, 'b, 'c> {
+    cx: &'a mut Cx<'b, 'c>,
+    top: &'a mut TaffyTree<usize>,
+    root: TNode,
+    avail: Size<AvailableSpace>,
+    members: &'a [usize],
+}
+
+#[cfg(feature = "multicol")]
+impl crate::multicol::Host for McHost<'_, '_, '_> {
+    fn boxes(&mut self) -> &mut Vec<LBox> {
+        &mut self.cx.b.boxes
+    }
+    fn patch(&mut self, idx: usize, f: &mut dyn FnMut(&mut taffy::Style)) {
+        let node = self.cx.b.boxes[idx].node;
+        if let Ok(st) = self.top.style(node) {
+            let mut st = st.clone();
+            f(&mut st);
+            let _ = self.top.set_style(node, st);
+        }
+    }
+    fn run(&mut self) {
+        run_tree(self.cx, self.top, self.root, self.avail);
+        read_members(self.cx, self.top, self.members);
+        finalize_members(self.cx, self.members);
+    }
 }

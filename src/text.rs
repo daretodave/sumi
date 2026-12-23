@@ -257,6 +257,7 @@ pub enum WrapMode {
     Glyph,
 }
 
+#[cfg_attr(feature = "multicol", derive(Clone))] // multicol: columns copy text boxes
 pub struct TextBlock {
     pub runs: Vec<Run>,
     pub align: TextAlign,
