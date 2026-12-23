@@ -399,8 +399,15 @@ fn compute_element(cx: &StyleCtx, id: NodeId, parent: &Style) -> Style {
     let mut decls: Vec<(bool, u32, usize, &Declaration)> = Vec::new();
     // flow: standards mode uses the full browser UA sheet (src/ua.css)
     let ua = if crate::layout::standards::on() { crate::layout::standards::ua_decls(dom, id) } else { parse_declarations(ua_css(tag)) };
+    #[cfg(feature = "forms")]
+    let ua = {
+        // forms: native look of form controls (UA level, below every author rule)
+        let mut u = ua;
+        u.extend(crate::forms::ua_decls(dom, id));
+        u
+    };
     for (i, d) in ua.iter().enumerate() {
-        decls.push((false, 0, i, d));
+        decls.push((d.important, 0, i, d));
     }
     for r in &cx.sheet.rules {
         if selector_matches(&r.selector, dom, id) && crate::atrules::container_ok(r.order, dom, id) {
@@ -421,6 +428,15 @@ fn compute_element(cx: &StyleCtx, id: NodeId, parent: &Style) -> Style {
     for &(_, _, _, d) in &decls {
         if d.name.starts_with("--") {
             custom.get_or_insert_with(|| (*style.custom).clone()).insert(d.name.clone(), d.value.clone());
+        }
+    }
+    #[cfg(feature = "forms")]
+    for &(_, _, _, d) in &decls {
+        // forms: accent-color travels as a custom property so the control parts can read it with var()
+        if d.name == "accent-color" {
+            let v = d.value.trim();
+            let v = if v.eq_ignore_ascii_case("auto") { "#0075ff" } else { v };
+            custom.get_or_insert_with(|| (*style.custom).clone()).insert("--sumi-accent".to_string(), v.to_string());
         }
     }
     if let Some(c) = custom {
