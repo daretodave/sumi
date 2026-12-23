@@ -26,6 +26,8 @@ pub mod transform3d;
 pub mod css;
 #[cfg(feature = "css-animation")]
 pub mod cssanim; // css-animation: @keyframes sampled at `Options::time`
+#[cfg(feature = "float")]
+pub mod float; // float: CSS floats
 pub mod filter;
 pub mod fontface;
 pub mod gifenc;
