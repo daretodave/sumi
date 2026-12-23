@@ -360,9 +360,13 @@ impl Painter<'_> {
             let s = &self.tree.boxes[c].style;
             (s.z_index.unwrap_or(0), (s.is_positioned() || crate::borders::forms_stacking_context(s)) as u8)
         });
+        #[cfg(feature = "css-extra")]
+        let cm = crate::cssx::clip_margin(&style); // css-extra: overflow-clip-margin
+        #[cfg(not(feature = "css-extra"))]
+        let cm = 0.0f32;
         let child_mask: Option<Mask> = if style.overflow_hidden {
             let inner = shrink_radii(&radii, border[0], border[1], border[2], border[3]);
-            rrect_path(border[3], border[0], w - border[1] - border[3], h - border[0] - border[2], &inner)
+            rrect_path(border[3] - cm, border[0] - cm, w - border[1] - border[3] + 2.0 * cm, h - border[0] - border[2] + 2.0 * cm, &inner)
                 .and_then(|p| mask_from_path(clip, &p, ts, tw, th))
         } else {
             None

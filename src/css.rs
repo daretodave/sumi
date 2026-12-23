@@ -433,6 +433,12 @@ pub fn parse_into(css: &str, sheet: &mut Stylesheet, order: &mut usize) {
             break;
         }
         if b[i] == b'@' {
+            // css-extra: @property / @scope / @import data:
+            #[cfg(feature = "css-extra")]
+            if let Some(n) = crate::cssx::try_at(css, i, sheet, order) {
+                i = n;
+                continue;
+            }
             // atrules: @media/@supports/@layer/@container
             if let Some(n) = crate::atrules::try_parse(css, i, sheet, order) {
                 i = n;

@@ -207,6 +207,9 @@ pub struct Style {
     pub tfx: crate::textfx::TextFx,
     /// borders / transform3d / stacking extension data (allocated on first use)
     pub ext: Option<Rc<crate::borders::Ext>>,
+    /// css-extra: overflow-clip-margin, inline-flex shrink-to-fit.
+    #[cfg(feature = "css-extra")]
+    pub cssx: Option<Rc<crate::cssx::CssxStyle>>,
 }
 
 impl Default for Style {
@@ -280,6 +283,8 @@ impl Default for Style {
             fx: None, // fx:
             tfx: Default::default(),
             ext: None,
+            #[cfg(feature = "css-extra")]
+            cssx: None,
         }
     }
 }
@@ -405,7 +410,10 @@ fn compute_element(cx: &StyleCtx, id: NodeId, parent: &Style) -> Style {
     for r in &cx.sheet.rules {
         if selector_matches(&r.selector, dom, id) && crate::atrules::container_ok(r.order, dom, id) {
             for d in r.decls.iter() {
-                decls.push((d.important, r.selector.specificity + 1 + crate::atrules::rule_boost(r.order), 1000 + r.order, d));
+                let boost = crate::atrules::rule_boost(r.order);
+                #[cfg(feature = "css-extra")]
+                let boost = crate::cssx::important_boost(boost, d.important); // css-extra: layered !important reversal
+                decls.push((d.important, r.selector.specificity + 1 + boost, 1000 + r.order, d));
             }
         }
     }
@@ -414,8 +422,14 @@ fn compute_element(cx: &StyleCtx, id: NodeId, parent: &Style) -> Style {
         decls.push((d.important, 100_000 + crate::atrules::inline_boost(), i, d));
     }
     decls.sort_by_key(|&(imp, spec, ord, _)| (imp, spec, ord));
+    #[cfg(feature = "css-extra")]
+    crate::cssx::resolve_reverts(&mut decls); // css-extra: revert / revert-layer
 
     let mut style = Style::inherit_from(parent);
+    #[cfg(feature = "css-extra")]
+    if crate::cssx::has_registered() {
+        crate::cssx::reset_noninherited(Rc::make_mut(&mut style.custom)); // css-extra: @property inherits:false
+    }
     // Custom properties first (they may be used by var() in any declaration).
     let mut custom: Option<HashMap<String, String>> = None;
     for &(_, _, _, d) in &decls {
@@ -426,6 +440,12 @@ fn compute_element(cx: &StyleCtx, id: NodeId, parent: &Style) -> Style {
     if let Some(c) = custom {
         style.custom = Rc::new(c);
     }
+    #[cfg(feature = "css-extra")]
+    if crate::cssx::has_registered() {
+        crate::cssx::finalize_registered(Rc::make_mut(&mut style.custom)); // css-extra: @property syntax / initial-value
+    }
+    #[cfg(feature = "css-extra")]
+    crate::cssx::record_custom(id, &style.custom);
     let resolved: Vec<(String, String)> = decls
         .iter()
         .filter(|(_, _, _, d)| !d.name.starts_with("--"))
@@ -435,6 +455,13 @@ fn compute_element(cx: &StyleCtx, id: NodeId, parent: &Style) -> Style {
         })
         .collect();
 
+    #[cfg(feature = "css-extra")]
+    let resolved = {
+        let mut r = resolved;
+        crate::cssx::subst_values(&mut r, dom, id, cx.vw, cx.vh); // css-extra: cq units, typed attr()
+        crate::cssx::apply_zoom(&mut r, dom, id); // css-extra: zoom
+        r
+    };
     values::note_container(id, &resolved); // values: @container
     let resolved = values::normalize(resolved, parent); // values: shorthand expansion
     let bx = values::containing_box(dom, id);
@@ -833,6 +860,10 @@ fn apply(s: &mut Style, name: &str, value: &str, lctx: &LenCtx) {
         return; // bgclip:
     }
     let len = |x: &str| parse_len(x, lctx);
+    #[cfg(feature = "css-extra")]
+    if crate::cssx::apply(s, name, v, lctx) {
+        return; // css-extra: overflow-clip-margin
+    }
     if crate::borders::apply(s, name, v, lctx) {
         return; // borders: outline / border-image / 3D transforms / misc
     }
