@@ -880,6 +880,8 @@ fn lay_lines(cx: &mut Cx, idx: usize, width: Option<f32>) -> Rc<Lay> {
         let mut touched: Vec<usize> = open.clone();
         let mut pieces: Vec<Piece> = vec![];
         let mut line_atomics: Vec<(usize, f32, f32)> = vec![]; // (k, x, shift)
+        #[cfg(feature = "text-extra")]
+        let mut gaps: Vec<f32> = vec![]; // text-extra: x positions after each inter-word space
         // x pass; Piece y fields are patched after the vertical pass.
         for (j, a) in slice.iter().enumerate() {
             match a.kind {
@@ -905,6 +907,10 @@ fn lay_lines(cx: &mut Cx, idx: usize, width: Option<f32>) -> Rc<Lay> {
                         pieces.push(Piece::Text { item, s, e: e_vis, x, base: 0.0, owner: a.owner });
                     }
                     x += a.w + if add_sp { a.sp } else { 0.0 };
+                    #[cfg(feature = "text-extra")]
+                    if add_sp && a.sp > 0.0 {
+                        gaps.push(x);
+                    }
                     if a.w > 0.0 {
                         has_content = true;
                     }
@@ -965,6 +971,32 @@ fn lay_lines(cx: &mut Cx, idx: usize, width: Option<f32>) -> Rc<Lay> {
         }
         let line_h = top + bot;
         let base = y + top;
+        #[cfg(feature = "text-extra")]
+        let line_w = {
+            // text-extra: text-align: justify spreads the free space over the inter-word gaps (not the last line, not before a <br>)
+            let forced = matches!(slice.last().map(|a| &a.kind), Some(AtomKind::Br));
+            match width {
+                Some(w) if d.align == TextAlign::Justify && le < atoms.len() && !forced && !gaps.is_empty() && line_w < w => {
+                    let per = (w - line_w) / gaps.len() as f32;
+                    let sh = |p: f32| per * gaps.iter().filter(|&&g| g <= p + 0.01).count() as f32;
+                    for p in pieces.iter_mut() {
+                        match p {
+                            Piece::Text { x, .. } => *x += sh(*x),
+                            Piece::Frag { x0, x1, .. } => {
+                                *x1 += sh(*x1);
+                                *x0 += sh(*x0);
+                            }
+                            _ => {}
+                        }
+                    }
+                    for la in line_atomics.iter_mut() {
+                        la.1 += sh(la.1);
+                    }
+                    w
+                }
+                _ => line_w,
+            }
+        };
         // align
         let off = match (width, d.align) {
             (Some(w), TextAlign::Center) if line_w < w => (w - line_w) / 2.0,
@@ -1025,8 +1057,15 @@ fn finalize_ifc(cx: &mut Cx, idx: usize) {
     // merge adjacent text pieces
     let mut merged: Vec<Piece> = vec![];
     for p in lay.pieces.iter() {
-        if let (Some(Piece::Text { item: pi, e: pe, base: pb, owner: po, .. }), Piece::Text { item, s, e, base, owner, .. }) = (merged.last_mut(), p) {
-            if *pi == *item && *pe == *s && *pb == *base && *po == *owner {
+        if let (Some(Piece::Text { item: pi, s: ps, e: pe, x: px, base: pb, owner: po }), Piece::Text { item, s, e, x, base, owner }) = (merged.last_mut(), p) {
+            #[cfg(feature = "text-extra")]
+            let contiguous = ((*px + d.items[*pi].pos[*pe] - d.items[*pi].pos[*ps]) - *x).abs() < 0.05; // text-extra: justified gaps break a run
+            #[cfg(not(feature = "text-extra"))]
+            let contiguous = {
+                let _ = (&ps, &px, &x);
+                true
+            };
+            if *pi == *item && *pe == *s && *pb == *base && *po == *owner && contiguous {
                 *pe = *e;
                 continue;
             }

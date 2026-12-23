@@ -241,6 +241,8 @@ pub struct RunStyle {
     pub shadows: Rc<Vec<Shadow>>,
     /// textfx: stroke, decoration details, OpenType features.
     pub fx: crate::textfx::TextFx,
+    #[cfg(feature = "text-extra")]
+    pub tx2: Option<Rc<crate::textx::Tx2>>, // text-extra:
 }
 
 #[derive(Clone, Debug)]

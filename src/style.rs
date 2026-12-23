@@ -207,6 +207,8 @@ pub struct Style {
     pub tfx: crate::textfx::TextFx,
     /// borders / transform3d / stacking extension data (allocated on first use)
     pub ext: Option<Rc<crate::borders::Ext>>,
+    #[cfg(feature = "text-extra")]
+    pub tx2: Option<Rc<crate::textx::Tx2>>, // text-extra: inherited
 }
 
 impl Default for Style {
@@ -280,6 +282,8 @@ impl Default for Style {
             fx: None, // fx:
             tfx: Default::default(),
             ext: None,
+            #[cfg(feature = "text-extra")]
+            tx2: None,
         }
     }
 }
@@ -303,6 +307,8 @@ impl Style {
             overflow_wrap_break: parent.overflow_wrap_break,
             text_shadow: parent.text_shadow.clone(),
             fx: parent.fx.clone(), // textfx:
+            #[cfg(feature = "text-extra")]
+            tx2: parent.tx2.clone(), // text-extra:
             visible: parent.visible,
             custom: parent.custom.clone(),
             ..Style::default()
@@ -1273,6 +1279,8 @@ fn apply(s: &mut Style, name: &str, value: &str, lctx: &LenCtx) {
         _ => {
             // unknown properties are ignored by design; textfx: typography extras
             crate::textfx::apply(s, name, v, lctx);
+            #[cfg(feature = "text-extra")]
+            crate::textx::apply(s, name, &lv); // text-extra:
         }
     }
 }
