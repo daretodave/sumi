@@ -1,6 +1,6 @@
 [package]
 name = "sumi-render"
-version = "0.2.1"
+version = "0.2.2"
 edition = "2024"
 rust-version = "1.85"
 description = "Native HTML + CSS to PNG renderer: Taffy flexbox and grid layout, cosmic-text shaping, tiny-skia painting. No browser, no WASM."

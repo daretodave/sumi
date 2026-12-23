@@ -621,8 +621,17 @@ impl Painter<'_> {
             return;
         }
 
-        // Per-side trapezoids.
-        let (il, it, ir, ib) = (bw[3], bw[0], w - bw[1], h - bw[2]);
+        // Per-side regions. Square corners: the trapezoid between the outer and the inner edge. Rounded corners: the border
+        // curves inward past that band, so each side owns the whole wedge between its two corner mitre lines, extended
+        // until they meet in the middle (otherwise a ring with one differently coloured side gets a square hole).
+        let reach = if has_radius(radii) {
+            let kx = if bw[1] + bw[3] > 0.0 { w / (bw[1] + bw[3]) } else { f32::MAX };
+            let ky = if bw[0] + bw[2] > 0.0 { h / (bw[0] + bw[2]) } else { f32::MAX };
+            kx.min(ky).max(1.0)
+        } else {
+            1.0
+        };
+        let (il, it, ir, ib) = (bw[3] * reach, bw[0] * reach, w - bw[1] * reach, h - bw[2] * reach);
         let sides: [[(f32, f32); 4]; 4] = [
             [(0.0, 0.0), (w, 0.0), (ir, it), (il, it)],
             [(w, 0.0), (w, h), (ir, ib), (ir, it)],

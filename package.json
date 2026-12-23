@@ -1,6 +1,6 @@
 {
   "name": "@davidkit/sumi",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Native HTML+CSS to PNG for Node (Rust + napi-rs). ~11 ms per OG card, ~14x faster than Satori + resvg. Flexbox, grid, SVG, filters and more, checked against Chrome. No browser.",
   "main": "index.js",
   "types": "index.d.ts",

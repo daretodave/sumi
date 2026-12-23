@@ -1,3 +1,8 @@
+## Sumi 0.2.2
+
+Fix: a rounded border whose sides differ in colour or width (the classic CSS spinner, `border-top-color` on a circle) was drawn with a square hole inside. Each side is now clipped to its full wedge, and the result matches Chrome pixel for pixel.
+
+---
 ## Sumi 0.2.1
 
 The full and max tiers (`@davidkit/sumi-full`, `@davidkit/sumi-max` and their platform packages) are now published through npm Trusted Publishing from GitHub Actions, with no stored token. Same code as 0.2.0.
