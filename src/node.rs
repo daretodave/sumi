@@ -263,3 +263,10 @@ impl Task for FramesTask {
 pub fn render_frames(html: String, options: Option<AnimationOptions>) -> AsyncTask<FramesTask> {
     AsyncTask::new(FramesTask { html, p: convert_anim(options, 240.0) })
 }
+
+/// Remote `@font-face` URLs found in the `<style>` blocks of `html` and in `css`, which Sumi never fetches itself.
+/// Fetch them and pass the bytes through the `fonts` render option.
+#[napi(js_name = "fontFaceUrls")]
+pub fn font_face_urls(html: String, css: Option<String>) -> Vec<String> {
+    crate::font_face_urls(&html, css.as_deref().unwrap_or(""))
+}

@@ -842,6 +842,7 @@ function __napiStampBindingTarget(exportsObject, target) {
 // linked import resolves to `undefined`.
 module.exports.__napiBindingTarget = __napiStampBindingTarget(nativeBinding, __napiLoadedBindingTarget)
 module.exports = nativeBinding
+module.exports.fontFaceUrls = nativeBinding.fontFaceUrls
 module.exports.layout = nativeBinding.layout
 module.exports.render = nativeBinding.render
 module.exports.renderFrames = nativeBinding.renderFrames

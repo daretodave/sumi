@@ -39,6 +39,10 @@ pub struct TextEngine {
     paths: HashMap<(fontdb::ID, u16, u32, u16), Option<Rc<tiny_skia::Path>>>,
     /// fontface: hashes of the @font-face faces already registered with this engine.
     added: std::collections::HashSet<u64>,
+    #[cfg(feature = "system-fonts")]
+    pub(crate) sys_loaded: bool, // system-fonts: the OS fonts have been loaded into the database
+    #[cfg(feature = "emoji")]
+    pub(crate) color: crate::emoji::ColorCache, // emoji: color glyph images and per-font color detection
 }
 
 impl TextEngine {
@@ -49,7 +53,7 @@ impl TextEngine {
             db.load_font_source(fontdb::Source::Binary(Arc::new(bytes)));
         }
         for f in user_fonts {
-            let ids = db.load_font_source(fontdb::Source::Binary(f.data.clone()));
+            let ids = db.load_font_source(fontdb::Source::Binary(font_bytes(&f.data)));
             for id in ids {
                 if let Some(mut info) = db.face(id).cloned() {
                     db.remove_face(id);
@@ -77,7 +81,7 @@ impl TextEngine {
         db.set_cursive_family(default_family.clone());
         db.set_fantasy_family(default_family.clone());
         let fs = FontSystem::new_with_locale_and_db("en-US".to_string(), db);
-        TextEngine { fs, swash: SwashCache::new(), families, default_family, ratios: HashMap::new(), paths: HashMap::new(), added: Default::default() }
+        TextEngine { fs, swash: SwashCache::new(), families, default_family, ratios: HashMap::new(), paths: HashMap::new(), added: Default::default(), #[cfg(feature = "system-fonts")] sys_loaded: false, #[cfg(feature = "emoji")] color: Default::default() }
     }
 
     /// fontface: registers an `@font-face` face under `name` (once per distinct face).
@@ -92,7 +96,7 @@ impl TextEngine {
             return;
         }
         let db = self.fs.db_mut();
-        for id in db.load_font_source(fontdb::Source::Binary(data)) {
+        for id in db.load_font_source(fontdb::Source::Binary(font_bytes(&data))) {
             if let Some(mut info) = db.face(id).cloned() {
                 db.remove_face(id);
                 info.families = vec![(name.to_string(), fontdb::Language::English_UnitedStates)];
@@ -104,8 +108,28 @@ impl TextEngine {
         self.families.entry(name.to_lowercase()).or_insert_with(|| name.to_string());
     }
 
+    /// system-fonts / emoji: canonical name of a registered family (lookup key is lowercase).
+    #[cfg(feature = "system-fonts")]
+    pub(crate) fn family_canonical(&self, lower: &str) -> Option<String> {
+        self.families.get(lower).cloned()
+    }
+
+    /// system-fonts: makes a family name known to `resolve_family` (first registration wins).
+    #[cfg(all(feature = "system-fonts", not(target_arch = "wasm32")))]
+    pub(crate) fn add_family_name(&mut self, name: &str) {
+        self.families.entry(name.to_lowercase()).or_insert_with(|| name.to_string());
+    }
+
     /// First family of the list that exists, else the default family.
-    pub fn resolve_family(&self, list: &[String]) -> String {
+    pub fn resolve_family(&mut self, list: &[String]) -> String {
+        #[cfg(feature = "system-fonts")]
+        if let Some(c) = crate::sysfonts::resolve(self, list) {
+            return c; // system-fonts: generic and OS family names
+        }
+        #[cfg(feature = "emoji")]
+        if let Some(c) = crate::emoji::resolve(self, list) {
+            return c; // emoji: `font-family: emoji`
+        }
         for f in list {
             if let Some(c) = self.families.get(&f.to_lowercase()) {
                 return c.clone();
@@ -162,6 +186,12 @@ impl TextEngine {
             .unwrap_or(fallback)
     }
 
+    /// emoji: rasterized glyph (color for COLR / bitmap strikes) at an exact pixel size.
+    #[cfg(feature = "emoji")]
+    pub(crate) fn glyph_image(&mut self, key: CacheKey) -> Option<cosmic_text::SwashImage> {
+        self.swash.get_image_uncached(&mut self.fs, key)
+    }
+
     /// Outline of a glyph in glyph space (y down, origin at the baseline), cached.
     pub fn glyph_path(&mut self, g: &LayoutGlyph) -> Option<Rc<tiny_skia::Path>> {
         let key = (g.font_id, g.glyph_id, g.font_size.to_bits(), g.font_weight.0);
@@ -208,6 +238,17 @@ fn fonts_key(fonts: &[FontInput]) -> u64 {
         f.data.iter().step_by(step).for_each(|b| mix(*b));
     }
     h
+}
+
+/// Font bytes as the database should see them: WOFF2 is unwrapped to an sfnt when the `woff2` feature is on.
+fn font_bytes(data: &Arc<Vec<u8>>) -> Arc<Vec<u8>> {
+    #[cfg(feature = "woff2")]
+    if data.starts_with(b"wOF2") {
+        if let Some(sfnt) = crate::woff2::decode(data) {
+            return Arc::new(sfnt); // woff2
+        }
+    }
+    data.clone()
 }
 
 /// Runs `f` with a per-thread, cached text engine for this font set.
@@ -283,7 +324,10 @@ impl TextBlock {
         self.runs.iter().all(|r| r.text.is_empty())
     }
 
-    fn build(&mut self) {
+    #[cfg_attr(not(feature = "emoji"), allow(unused_variables))]
+    fn build(&mut self, eng: &mut TextEngine) {
+        #[cfg(feature = "emoji")]
+        let emoji_fam = if self.runs.iter().any(|r| !r.text.is_ascii()) { crate::emoji::emoji_family(eng) } else { None };
         let mut buf = Buffer::new_empty(Metrics::new(self.base_size.max(1.0), self.base_line_height.max(1.0)));
         buf.set_wrap(match self.wrap {
             WrapMode::None => Wrap::None,
@@ -326,14 +370,21 @@ impl TextBlock {
                 (r.text.as_str(), a)
             })
             .collect();
+        #[cfg(feature = "emoji")]
+        let spans = match emoji_fam.as_deref() {
+            Some(f) => crate::emoji::split_spans(spans, f), // emoji: route sequences to the color font
+            None => spans,
+        };
         buf.set_rich_text(spans, &default, Shaping::Advanced, align);
         self.buffer = Some(buf);
     }
 
     /// Lays the text out at `width` (None = unconstrained) and returns (max line width, total height).
     pub fn layout(&mut self, eng: &mut TextEngine, width: Option<f32>) -> (f32, f32) {
+        #[cfg(feature = "system-fonts")]
+        crate::sysfonts::before_layout(eng, &self.runs); // system-fonts: load OS fonts once non-ASCII text needs fallback
         if self.buffer.is_none() {
-            self.build();
+            self.build(eng);
         }
         let buf = self.buffer.as_mut().unwrap();
         buf.set_size(width, None);

@@ -54,6 +54,12 @@ pub mod text;
 pub mod textfx;
 #[cfg(feature = "text-extra")]
 pub mod textx; // text-extra
+#[cfg(feature = "woff2")]
+pub mod woff2;
+#[cfg(feature = "emoji")]
+pub mod emoji;
+#[cfg(feature = "system-fonts")]
+pub mod sysfonts;
 
 #[cfg(feature = "node")]
 mod node;
