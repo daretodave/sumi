@@ -49,6 +49,9 @@ pub struct LayoutTree {
 pub mod inline;
 #[path = "standards.rs"]
 pub mod standards;
+#[cfg(feature = "table")]
+#[path = "table.rs"]
+pub mod table; // table: tables (display: table*)
 
 pub(crate) const SKIP_TAGS: &[&str] = &["head", "script", "style", "title", "meta", "link", "template", "noscript", "base"];
 
@@ -402,6 +405,10 @@ impl<'a> Builder<'a> {
     }
 
     fn build_element(&mut self, id: NodeId) -> Option<usize> {
+        #[cfg(feature = "table")]
+        if let Some(i) = table::build_default(self, id) {
+            return Some(i); // table:
+        }
         let tag = self.dom.tag(id)?.to_string();
         let style = self.style_of(id)?.clone();
         if tag == "img" {
@@ -563,6 +570,8 @@ pub fn build_and_layout(
     eng: &mut TextEngine,
     opts: &BuildOptions,
 ) -> LayoutTree {
+    #[cfg(feature = "table")]
+    table::reset(); // table: per-render table registry
     // flow: standards mode builds and lays out the tree itself
     if standards::on() {
         let (boxes, root) = standards::build_and_layout_std(dom, styles, root_style, eng, opts);
@@ -606,6 +615,9 @@ pub fn build_and_layout(
                 style,
                 |_, _| 0.0,
                 |known, avail| match ctx {
+                    #[cfg(feature = "table")]
+                    Some(idx) => table::measure_def(boxes, eng, *idx, known, avail), // table:
+                    #[cfg(not(feature = "table"))]
                     Some(idx) => measure_box(&mut boxes[*idx], eng, known, avail),
                     None => Size::ZERO,
                 },
@@ -614,6 +626,10 @@ pub fn build_and_layout(
         .expect("layout");
     }
     for i in 0..b.boxes.len() {
+        #[cfg(feature = "table")]
+        if table::owned(i) {
+            continue; // table: boxes of a table's private tree are laid out by the table
+        }
         let l = *b.tree.layout(b.boxes[i].node).expect("layout");
         let bx = &mut b.boxes[i];
         bx.x = l.location.x;
@@ -623,6 +639,8 @@ pub fn build_and_layout(
         bx.border = [l.border.top, l.border.right, l.border.bottom, l.border.left];
         bx.padding = [l.padding.top, l.padding.right, l.padding.bottom, l.padding.left];
     }
+    #[cfg(feature = "table")]
+    table::finalize_default(&mut b.boxes, b.eng); // table: final table geometry
     let (w, h) = (b.boxes[root].w, b.boxes[root].h);
     crate::borders::fix_fixed(&mut b.boxes, root, w, h); // borders: position:fixed
     LayoutTree { boxes: b.boxes, root, width: w, height: h }

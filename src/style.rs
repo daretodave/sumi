@@ -207,6 +207,9 @@ pub struct Style {
     pub tfx: crate::textfx::TextFx,
     /// borders / transform3d / stacking extension data (allocated on first use)
     pub ext: Option<Rc<crate::borders::Ext>>,
+    /// table: display type and table properties (None for non-table boxes).
+    #[cfg(feature = "table")]
+    pub tbl: Option<Rc<crate::layout::table::TblStyle>>,
 }
 
 impl Default for Style {
@@ -280,6 +283,8 @@ impl Default for Style {
             fx: None, // fx:
             tfx: Default::default(),
             ext: None,
+            #[cfg(feature = "table")]
+            tbl: None, // table:
         }
     }
 }
@@ -399,6 +404,8 @@ fn compute_element(cx: &StyleCtx, id: NodeId, parent: &Style) -> Style {
     let mut decls: Vec<(bool, u32, usize, &Declaration)> = Vec::new();
     // flow: standards mode uses the full browser UA sheet (src/ua.css)
     let ua = if crate::layout::standards::on() { crate::layout::standards::ua_decls(dom, id) } else { parse_declarations(ua_css(tag)) };
+    #[cfg(feature = "table")]
+    let ua = crate::layout::table::with_ua(ua, dom, id, tag); // table: UA defaults + legacy attributes
     for (i, d) in ua.iter().enumerate() {
         decls.push((false, 0, i, d));
     }
@@ -466,6 +473,8 @@ fn compute_element(cx: &StyleCtx, id: NodeId, parent: &Style) -> Style {
         crate::layout::standards::record(id, dom.nodes[id].parent, &resolved, &lctx);
     }
     crate::borders::finish(&mut style); // borders: late-bound currentcolor
+    #[cfg(feature = "table")]
+    crate::layout::table::finish(&mut style, &resolved, &lctx); // table: display type + table properties
     style
 }
 

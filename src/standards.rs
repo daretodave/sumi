@@ -17,6 +17,9 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 use taffy::{AvailableSpace, NodeId as TNode, Size, TaffyTree};
+#[cfg(feature = "table")]
+#[path = "table_std.rs"]
+mod table_std; // table: standards-mode glue for tables
 
 // ---------------------------------------------------------------------------------------------
 // Mode flag + side table of standards-only properties
@@ -453,6 +456,12 @@ impl<'a> Sd<'a> {
         if st.position == Position::Absolute {
             return Cls::Abs;
         }
+        #[cfg(feature = "table")]
+        match table_std::cls(st) {
+            1 => return Cls::Inline, // table: inline-table
+            2 => return Cls::Block,  // table: table and table parts
+            _ => {}
+        }
         let tag = self.b.dom.tag(id).unwrap_or("");
         match side(id).disp {
             SD::Block | SD::Flex | SD::Grid | SD::ListItem | SD::FlowRoot => Cls::Block,
@@ -534,6 +543,10 @@ impl<'a> Sd<'a> {
     }
 
     fn element(&mut self, id: NodeId, _blockified: bool) -> Option<usize> {
+        #[cfg(feature = "table")]
+        if let Some(i) = table_std::element(self, id) {
+            return Some(i); // table:
+        }
         let tag = self.b.dom.tag(id)?.to_string();
         let style = self.b.styles[id].clone()?;
         if tag == "img" || tag == "svg" {
@@ -718,6 +731,10 @@ fn run_tree(cx: &mut Cx, tree: &mut TaffyTree<usize>, node: TNode, avail: Size<A
 }
 
 fn measure(cx: &mut Cx, i: usize, known: Size<Option<f32>>, av: Size<AvailableSpace>) -> Size<f32> {
+    #[cfg(feature = "table")]
+    if let Some(s) = table_std::measure(cx, i, known, av) {
+        return s; // table:
+    }
     if cx.ifc.contains_key(&i) {
         let width = match (known.width, av.width) {
             (Some(w), _) => Some(w),
@@ -743,6 +760,8 @@ fn read_members(cx: &mut Cx, tree: &TaffyTree<usize>, members: &[usize]) {
         bx.border = [l.border.top, l.border.right, l.border.bottom, l.border.left];
         bx.padding = [l.padding.top, l.padding.right, l.padding.bottom, l.padding.left];
     }
+    #[cfg(feature = "table")]
+    table_std::finalize_tables(cx, members); // table: final table geometry
 }
 
 fn finalize_members(cx: &mut Cx, members: &[usize]) {
