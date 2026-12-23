@@ -79,6 +79,11 @@ pub fn set_on(v: bool) {
     SIDE.with(|s| s.borrow_mut().clear());
 }
 
+#[cfg(feature = "text-extra")]
+pub fn is_list_item(id: NodeId) -> bool {
+    side(id).disp == SD::ListItem
+}
+
 fn side(id: NodeId) -> Side {
     SIDE.with(|s| s.borrow().get(&id).cloned()).unwrap_or(Side { disp: SD::Inline, va: VA::Baseline, list: "disc".into() })
 }
@@ -305,6 +310,8 @@ struct IfcData {
     atomics: Vec<(usize, VA)>,
     strut: Mt,
     align: TextAlign,
+    #[cfg(feature = "text-extra")]
+    tx2: Option<Rc<crate::textx::Tx2>>, // text-extra:
     cache: Option<(Option<i64>, Rc<Lay>)>,
 }
 
@@ -628,6 +635,21 @@ impl<'a> Sd<'a> {
 
     fn make_ifc(&mut self, parent: &Rc<Style>, ids: &[NodeId]) -> Option<usize> {
         let mut col = Col { items: vec![], atoms: vec![], boxes: vec![], atomics: vec![], ws: WsState { prev_space: true } };
+        #[cfg(feature = "text-extra")]
+        if let Some(m) = parent.tx2.as_deref().and_then(|t| t.marker.clone()).filter(|m| m.inside && m.kind != "none") {
+            // text-extra: list-style-position: inside, the marker is an inline run before the content
+            let s = crate::textx::label(&m.kind, m.n).unwrap_or_else(|| crate::textx::shape_glyph(&m.kind).to_string());
+            let run = self.b.run_style(parent, false);
+            let pos = shape_pos(self.b.eng, &s, &run);
+            col.items.push(TextItem { text: s.clone(), run, style: parent.clone(), pos: pos.clone() });
+            let item = col.items.len() - 1;
+            for tk in tokenize(&s, true, false, false, false) {
+                if tk.e > tk.s || tk.sp_e > tk.sp_s {
+                    col.atoms.push(Atom { kind: AtomKind::Text { item, s: tk.s, e: tk.e, sp_e: tk.sp_e }, w: pos[tk.e] - pos[tk.s], sp: pos[tk.sp_e] - pos[tk.sp_s], brk: false, owner: None });
+                }
+            }
+            col.ws.prev_space = true;
+        }
         self.collect(ids, None, parent, &mut col);
         if col.atoms.is_empty() {
             return None;
@@ -645,7 +667,7 @@ impl<'a> Sd<'a> {
         let strut = metrics_of(self.b.eng, parent);
         let block = TextBlock::new(vec![], parent.text_align, WrapMode::None, None, false, parent.font_size, strut.lh);
         let idx = self.mk(style, BoxKind::Text(block), vec![], "#ifc", None);
-        self.ifc.insert(idx, IfcData { items: col.items, atoms: col.atoms, boxes: col.boxes, atomics: col.atomics, strut, align: parent.text_align, cache: None });
+        self.ifc.insert(idx, IfcData { items: col.items, atoms: col.atoms, boxes: col.boxes, atomics: col.atomics, strut, align: parent.text_align, cache: None, #[cfg(feature = "text-extra")] tx2: parent.tx2.clone() });
         Some(idx)
     }
 
@@ -655,6 +677,10 @@ impl<'a> Sd<'a> {
                 NodeKind::Text(t) => {
                     let mut s = process_whitespace(&t, ost.white_space, &mut col.ws);
                     s = apply_transform(&s, ost.text_transform);
+                    #[cfg(feature = "text-extra")]
+                    if !ost.white_space.collapses_spaces() {
+                        s = crate::textx::expand_tabs(&s, ost.tx2.as_deref().map_or(8.0, |t| t.tab)); // text-extra: tab-size
+                    }
                     if s.is_empty() {
                         continue;
                     }
@@ -668,7 +694,14 @@ impl<'a> Sd<'a> {
                             col.atoms.push(Atom {
                                 kind: AtomKind::Text { item, s: tk.s, e: tk.e, sp_e: tk.sp_e },
                                 w: pos[tk.e] - pos[tk.s],
-                                sp: pos[tk.sp_e] - pos[tk.sp_s],
+                                sp: pos[tk.sp_e] - pos[tk.sp_s] + {
+                                    #[cfg(feature = "text-extra")]
+                                    {
+                                        if tk.sp_e > tk.e { ost.tx2.as_deref().map_or(0.0, |t| t.word_spacing) } else { 0.0 } // text-extra: word-spacing
+                                    }
+                                    #[cfg(not(feature = "text-extra"))]
+                                    0.0
+                                },
                                 brk: tk.brk,
                                 owner,
                             });
@@ -933,7 +966,20 @@ fn lay_lines(cx: &mut Cx, idx: usize, width: Option<f32>) -> Rc<Lay> {
         None => break_lines(&atoms, width),
     };
     #[cfg(not(feature = "float"))]
+    #[cfg(not(feature = "text-extra"))]
     let ranges = break_lines(&atoms, width);
+    #[cfg(feature = "text-extra")]
+    let (ranges, line_offs) = match d.tx2.as_deref() {
+        // text-extra: text-indent
+        Some(t) if t.indent != (0.0, 0.0) => indent_ranges(&atoms, width, t),
+        _ => {
+            let r = break_lines(&atoms, width);
+            let o = vec![0.0; r.len()];
+            (r, o)
+        }
+    };
+    #[cfg(feature = "text-extra")]
+    let mut line_no = 0usize;
     let mut open: Vec<usize> = vec![];
     let mut y = 0.0f32;
     for (_li, (ls, le)) in ranges.into_iter().enumerate() {
@@ -953,6 +999,8 @@ fn lay_lines(cx: &mut Cx, idx: usize, width: Option<f32>) -> Rc<Lay> {
         let mut touched: Vec<usize> = open.clone();
         let mut pieces: Vec<Piece> = vec![];
         let mut line_atomics: Vec<(usize, f32, f32)> = vec![]; // (k, x, shift)
+        #[cfg(feature = "text-extra")]
+        let mut gaps: Vec<f32> = vec![]; // text-extra: x positions after each inter-word space
         // x pass; Piece y fields are patched after the vertical pass.
         for (j, a) in slice.iter().enumerate() {
             match a.kind {
@@ -978,6 +1026,10 @@ fn lay_lines(cx: &mut Cx, idx: usize, width: Option<f32>) -> Rc<Lay> {
                         pieces.push(Piece::Text { item, s, e: e_vis, x, base: 0.0, owner: a.owner });
                     }
                     x += a.w + if add_sp { a.sp } else { 0.0 };
+                    #[cfg(feature = "text-extra")]
+                    if add_sp && a.sp > 0.0 {
+                        gaps.push(x);
+                    }
                     if a.w > 0.0 {
                         has_content = true;
                     }
@@ -1038,8 +1090,46 @@ fn lay_lines(cx: &mut Cx, idx: usize, width: Option<f32>) -> Rc<Lay> {
         }
         let line_h = top + bot;
         let base = y + top;
+        #[cfg(feature = "text-extra")]
+        let ind = {
+            line_no += 1;
+            line_offs[line_no - 1]
+        };
+        #[cfg(feature = "text-extra")]
+        let width = width.map(|w| (w - ind).max(0.0));
+        #[cfg(feature = "text-extra")]
+        let last_line = le >= atoms.len() || matches!(slice.last().map(|a| &a.kind), Some(AtomKind::Br));
+        #[cfg(feature = "text-extra")]
+        let eff_align = if last_line { d.tx2.as_deref().and_then(|t| t.align_last).unwrap_or(if d.align == TextAlign::Justify { TextAlign::Left } else { d.align }) } else { d.align };
+        #[cfg(not(feature = "text-extra"))]
+        let eff_align = d.align;
+        #[cfg(feature = "text-extra")]
+        let line_w = {
+            // text-extra: text-align: justify spreads the free space over the inter-word gaps (not the last line, not before a <br>)
+            match width {
+                Some(w) if eff_align == TextAlign::Justify && !gaps.is_empty() && line_w < w => {
+                    let per = (w - line_w) / gaps.len() as f32;
+                    let sh = |p: f32| per * gaps.iter().filter(|&&g| g <= p + 0.01).count() as f32;
+                    for p in pieces.iter_mut() {
+                        match p {
+                            Piece::Text { x, .. } => *x += sh(*x),
+                            Piece::Frag { x0, x1, .. } => {
+                                *x1 += sh(*x1);
+                                *x0 += sh(*x0);
+                            }
+                            _ => {}
+                        }
+                    }
+                    for la in line_atomics.iter_mut() {
+                        la.1 += sh(la.1);
+                    }
+                    w
+                }
+                _ => line_w,
+            }
+        };
         // align
-        let off = match (width, d.align) {
+        let off = match (width, eff_align) {
             (Some(w), TextAlign::Center) if line_w < w => (w - line_w) / 2.0,
             (Some(w), TextAlign::Right) if line_w < w => w - line_w,
             _ => 0.0,
@@ -1049,6 +1139,8 @@ fn lay_lines(cx: &mut Cx, idx: usize, width: Option<f32>) -> Rc<Lay> {
             Some(s) => s.x + crate::float::align_off(d.align, s.w, line_w), // float:
             None => off,
         };
+        #[cfg(feature = "text-extra")]
+        let off = off + ind;
         for p in pieces.iter_mut() {
             match p {
                 Piece::Text { x, base: b, owner, .. } => {
@@ -1103,8 +1195,15 @@ fn finalize_ifc(cx: &mut Cx, idx: usize) {
     // merge adjacent text pieces
     let mut merged: Vec<Piece> = vec![];
     for p in lay.pieces.iter() {
-        if let (Some(Piece::Text { item: pi, e: pe, base: pb, owner: po, .. }), Piece::Text { item, s, e, base, owner, .. }) = (merged.last_mut(), p) {
-            if *pi == *item && *pe == *s && *pb == *base && *po == *owner {
+        if let (Some(Piece::Text { item: pi, s: ps, e: pe, x: px, base: pb, owner: po }), Piece::Text { item, s, e, x, base, owner }) = (merged.last_mut(), p) {
+            #[cfg(feature = "text-extra")]
+            let contiguous = ((*px + d.items[*pi].pos[*pe] - d.items[*pi].pos[*ps]) - *x).abs() < 0.05; // text-extra: justified gaps break a run
+            #[cfg(not(feature = "text-extra"))]
+            let contiguous = {
+                let _ = (&ps, &px, &x);
+                true
+            };
+            if *pi == *item && *pe == *s && *pb == *base && *po == *owner && contiguous {
                 *pe = *e;
                 continue;
             }
@@ -1192,7 +1291,17 @@ fn add_markers(lis: Vec<(usize, NodeId)>, cx: &mut Cx, root_members: &[usize]) {
             continue;
         }
         let Some(style) = cx.b.styles[id].clone() else { continue };
-        let kind = side(id).list;
+        #[allow(unused_mut)]
+        let mut kind = side(id).list;
+        #[cfg(feature = "text-extra")]
+        let mk = style.tx2.as_deref().and_then(|t| t.marker.clone()); // text-extra: list-style-type set, position
+        #[cfg(feature = "text-extra")]
+        if let Some(m) = &mk {
+            if m.inside {
+                continue;
+            }
+            kind = m.kind.clone();
+        }
         if kind == "none" {
             continue;
         }
@@ -1230,6 +1339,10 @@ fn add_markers(lis: Vec<(usize, NodeId)>, cx: &mut Cx, root_members: &[usize]) {
             }
             _ => {
                 // numbered
+                #[cfg(feature = "text-extra")]
+                let ext_text = mk.as_ref().and_then(|m| crate::textx::label(&m.kind, m.n));
+                #[cfg(not(feature = "text-extra"))]
+                let ext_text: Option<String> = None;
                 let n = {
                     let dom = cx.b.dom;
                     let parent = dom.nodes[id].parent;
@@ -1255,7 +1368,7 @@ fn add_markers(lis: Vec<(usize, NodeId)>, cx: &mut Cx, root_members: &[usize]) {
                     "upper-alpha" => ((b'A' + ((n - 1).rem_euclid(26)) as u8) as char).to_string(),
                     _ => n.to_string(),
                 };
-                let text = format!("{label}. ");
+                let text = ext_text.unwrap_or_else(|| format!("{label}. "));
                 let run = cx.b.run_style(&style, false);
                 let pos = shape_pos(cx.b.eng, &text, &run);
                 let fw = pos[text.len()];
@@ -1389,4 +1502,26 @@ impl crate::multicol::Host for McHost<'_, '_, '_> {
         read_members(self.cx, self.top, self.members);
         finalize_members(self.cx, self.members);
     }
+}
+#[cfg(feature = "text-extra")]
+/// Line ranges with `text-indent`: (ranges, indent offset per line).
+fn indent_ranges(atoms: &[Atom], width: Option<f32>, tx: &crate::textx::Tx2) -> (Vec<(usize, usize)>, Vec<f32>) {
+    let ind = tx.indent.0 + tx.indent.1 * width.unwrap_or(0.0);
+    let (mut out, mut offs) = (vec![], vec![]);
+    let (mut pos, mut first) = (0usize, true);
+    while pos < atoms.len() || out.is_empty() {
+        let indented = first != tx.hanging;
+        let o = if indented { ind } else { 0.0 };
+        let w = width.map(|w| (w - o).max(1.0));
+        let (s, e) = break_lines(&atoms[pos..], w).first().copied().unwrap_or((0, 0));
+        out.push((pos + s, pos + e));
+        offs.push(o);
+        let br = e > 0 && atoms[pos + e - 1].kind == AtomKind::Br;
+        first = tx.each_line && br;
+        if e == 0 {
+            break;
+        }
+        pos += e;
+    }
+    (out, offs)
 }

@@ -827,13 +827,26 @@ fn draw_glyphs(lines: &[crate::text::LineInfo], runs: &[crate::text::Run], eng: 
             let Some(path) = eng.glyph_path(g) else { continue };
             let gx = g.x - line.x_shift + g.font_size * g.x_offset;
             let gy = line.baseline + g.y - g.font_size * g.y_offset;
+            #[cfg(feature = "text-extra")]
+            let gy = gy - run.style.tx2.as_deref().map_or(0.0, |t| t.raise); // text-extra: sub / sup / vertical-align in the default mode
             let paint = solid(force.unwrap_or(run.style.color));
             let gts = ts.pre_translate(gx, gy);
+            #[cfg(feature = "text-extra")]
+            let (gts, extra_bold) = {
+                // text-extra: synthetic italic (skew) and bold (outline stroke) when the face is missing
+                let (it, bd) = crate::textx::needs(eng, g.font_id, run.style.italic, run.style.weight, run.style.tx2.as_deref());
+                (if it { gts.pre_concat(crate::textx::skew()) } else { gts }, bd)
+            };
             let stroke = force.is_none() && run.style.fx.stroke_w > 0.0; // textfx: -webkit-text-stroke
             if stroke && run.style.fx.stroke_first {
                 crate::textfx::stroke_glyph(target, gts, clip, &path, &run.style.fx, run.style.color);
             }
             target.fill_path(&path, &paint, FillRule::Winding, gts, clip);
+            #[cfg(feature = "text-extra")]
+            if extra_bold {
+                let st = tiny_skia::Stroke { width: (g.font_size * 0.035).max(0.3), line_join: tiny_skia::LineJoin::Round, ..Default::default() };
+                target.stroke_path(&path, &paint, &st, gts, clip);
+            }
             if stroke && !run.style.fx.stroke_first {
                 crate::textfx::stroke_glyph(target, gts, clip, &path, &run.style.fx, run.style.color);
             }

@@ -50,6 +50,8 @@ pub mod svg; // svg: inline <svg> / data-URI svg renderer
 pub mod svg_path;
 pub mod text;
 pub mod textfx;
+#[cfg(feature = "text-extra")]
+pub mod textx; // text-extra
 
 #[cfg(feature = "node")]
 mod node;

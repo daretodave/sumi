@@ -215,6 +215,8 @@ pub struct Style {
     /// multicol: column-*, break-*, orphans/widows (None unless the author set one).
     #[cfg(feature = "multicol")]
     pub mcol: Option<Rc<crate::multicol::McolStyle>>,
+    #[cfg(feature = "text-extra")]
+    pub tx2: Option<Rc<crate::textx::Tx2>>, // text-extra: inherited
 }
 
 impl Default for Style {
@@ -294,6 +296,8 @@ impl Default for Style {
             tbl: None, // table:
             #[cfg(feature = "multicol")]
             mcol: None, // multicol:
+            #[cfg(feature = "text-extra")]
+            tx2: None,
         }
     }
 }
@@ -317,6 +321,8 @@ impl Style {
             overflow_wrap_break: parent.overflow_wrap_break,
             text_shadow: parent.text_shadow.clone(),
             fx: parent.fx.clone(), // textfx:
+            #[cfg(feature = "text-extra")]
+            tx2: crate::textx::inherit(&parent.tx2), // text-extra:
             visible: parent.visible,
             custom: parent.custom.clone(),
             ..Style::default()
@@ -350,12 +356,19 @@ fn ua_css(tag: &str) -> &'static str {
         "h5" => "font-size:13px;font-weight:700;margin:22px 0",
         "h6" => "font-size:11px;font-weight:700;margin:24px 0",
         "p" => "margin:16px 0",
+        #[cfg(feature = "text-extra")]
+        "sup" => "font-size:83.33%;vertical-align:super", // text-extra: raised in the default mode too
+        #[cfg(feature = "text-extra")]
+        "sub" => "font-size:83.33%;vertical-align:sub",
         "b" | "strong" => "font-weight:700",
         "i" | "em" | "cite" | "dfn" => "font-style:italic",
         "u" | "a" | "ins" => "text-decoration:underline",
         "s" | "del" | "strike" => "text-decoration:line-through",
         "ul" | "ol" => "margin:16px 0;padding-left:24px",
+        #[cfg(not(feature = "text-extra"))]
         "small" | "sup" | "sub" => "font-size:83.33%", // textfx: relative, sup/sub shrink (no raise yet)
+        #[cfg(feature = "text-extra")]
+        "small" => "font-size:83.33%",
         "mark" => "background-color:#ff0;color:#000",
         "code" | "kbd" | "samp" | "tt" => "font-family:monospace",
         "pre" => "font-family:monospace;white-space:pre;margin:16px 0",
@@ -507,6 +520,8 @@ fn compute_element(cx: &StyleCtx, id: NodeId, parent: &Style) -> Style {
     // flow: record display / vertical-align / list-style for standards mode
     if crate::layout::standards::on() {
         crate::layout::standards::record(id, dom.nodes[id].parent, &resolved, &lctx);
+        #[cfg(feature = "text-extra")]
+        crate::textx::list_marker(dom, id, &mut style, crate::layout::standards::is_list_item(id)); // text-extra: list markers
     }
     crate::borders::finish(&mut style); // borders: late-bound currentcolor
     #[cfg(feature = "table")]
@@ -1327,6 +1342,8 @@ fn apply(s: &mut Style, name: &str, value: &str, lctx: &LenCtx) {
         _ => {
             // unknown properties are ignored by design; textfx: typography extras
             crate::textfx::apply(s, name, v, lctx);
+            #[cfg(feature = "text-extra")]
+            crate::textx::apply(s, name, &lv, v, lctx); // text-extra:
         }
     }
 }

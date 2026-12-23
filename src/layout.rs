@@ -337,6 +337,8 @@ impl<'a> Builder<'a> {
             bg: if inline_child && s.background_color.a > 0.0 { Some(s.background_color) } else { None },
             shadows: s.text_shadow.clone(),
             fx: s.tfx.clone(), // textfx:
+            #[cfg(feature = "text-extra")]
+            tx2: s.tx2.clone(), // text-extra:
             family,
         }
     }
