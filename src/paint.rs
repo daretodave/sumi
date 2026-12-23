@@ -824,6 +824,8 @@ fn draw_glyphs(lines: &[crate::text::LineInfo], runs: &[crate::text::Run], eng: 
             let Some(path) = eng.glyph_path(g) else { continue };
             let gx = g.x - line.x_shift + g.font_size * g.x_offset;
             let gy = line.baseline + g.y - g.font_size * g.y_offset;
+            #[cfg(feature = "text-extra")]
+            let gy = gy - run.style.tx2.as_deref().map_or(0.0, |t| t.raise); // text-extra: sub / sup / vertical-align in the default mode
             let paint = solid(force.unwrap_or(run.style.color));
             let gts = ts.pre_translate(gx, gy);
             #[cfg(feature = "text-extra")]

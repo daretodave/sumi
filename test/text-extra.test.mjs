@@ -59,3 +59,51 @@ test('standards text-align:justify reaches the right edge on all but the last li
   // last line stays start-aligned
   t.assert.equal(ink(j, 200, 300, 60, 80), 0, 'last line short');
 });
+
+const firstInk = (png, y0, y1) => {
+  for (let x = 0; x < png.width; x++) for (let y = y0; y < y1; y++) if (png.data[(y * png.width + x) * 4] < 128) return x;
+  return -1;
+};
+
+test('text-indent shifts only the first line; hanging reverses it', (t) => {
+  if (!probe()) return t.skip('text-extra not compiled in');
+  const html = '<p class="p">Sumi renders markup into pictures quickly and without a browser, which is handy.</p>';
+  const css = '.p{margin:0;width:200px;font:16px/20px Inter}';
+  const a = render(html, css + '.p{text-indent:30px}');
+  t.assert.ok(firstInk(a, 0, 20) >= firstInk(a, 20, 40) + 28, 'first line indented');
+  const h = render(html, css + '.p{text-indent:30px hanging}');
+  t.assert.ok(firstInk(h, 20, 40) >= firstInk(h, 0, 20) + 28, 'later lines indented');
+});
+
+test('word-spacing widens the gaps', (t) => {
+  if (!probe()) return t.skip('text-extra not compiled in');
+  const html = '<p class="p">a b c d e f</p>';
+  const w = (x) => {
+    const p = render(html, '.p{margin:0;font:16px/20px Inter;word-spacing:' + x + '}');
+    let last = 0;
+    for (let x2 = 0; x2 < p.width; x2++) for (let y = 0; y < 20; y++) if (p.data[(y * p.width + x2) * 4] < 128) last = x2;
+    return last;
+  };
+  t.assert.ok(w('10px') > w('0px') + 40);
+});
+
+test('list-style-type, reversed and li value', (t) => {
+  if (!probe()) return t.skip('text-extra not compiled in');
+  const css = 'ol{margin:0;padding-left:40px;font:16px/20px Inter}';
+  const a = render('<ol style="list-style-type:upper-roman"><li>x</li></ol>', css);
+  const b = render('<ol style="list-style-type:decimal"><li>x</li></ol>', css);
+  t.assert.ok(!a.data.equals(b.data), 'roman differs from decimal');
+  const r = render('<ol reversed><li>x</li><li>y</li></ol>', css);
+  const f = render('<ol><li>x</li><li>y</li></ol>', css);
+  t.assert.ok(!r.data.equals(f.data), 'reversed numbering differs');
+  const v = render('<ol><li value="7">x</li></ol>', css);
+  const one = render('<ol><li>x</li></ol>', css);
+  t.assert.ok(!v.data.equals(one.data), 'li value changes the marker');
+});
+
+test('sup raises text in the default mode', (t) => {
+  if (!probe()) return t.skip('text-extra not compiled in');
+  const mk = (h) => PNG.sync.read(sumi.renderSync(h, { width: 120, height: 40, background: '#fff', css: '.d{font:20px/24px Inter}' }));
+  const rows = (p) => { for (let y = 0; y < p.height; y++) for (let x = 40; x < p.width; x++) if (p.data[(y * p.width + x) * 4] < 128) return y; return -1; };
+  t.assert.ok(rows(mk('<div class="d">mmmm<sup>2</sup></div>')) < rows(mk('<div class="d">mmmm<span style="font-size:16.66px">2</span></div>')));
+});

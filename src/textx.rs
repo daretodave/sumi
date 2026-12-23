@@ -20,6 +20,8 @@ pub struct Tx2 {
     /// list-style-type (inherited): keyword or a quoted custom string (kept with its quotes)
     pub list_kind: Option<String>,
     pub list_inside: bool,
+    /// vertical-align shift in px (positive = up), default (non-standards) mode only.
+    pub raise: f32,
     /// The marker of this list item (not inherited).
     pub marker: Option<Marker>,
 }
@@ -34,7 +36,7 @@ pub struct Marker {
 
 impl Default for Tx2 {
     fn default() -> Self {
-        Tx2 { synth_weight: true, synth_style: true, word_spacing: 0.0, indent: (0.0, 0.0), hanging: false, each_line: false, tab: 8.0, align_last: None, list_kind: None, list_inside: false, marker: None }
+        Tx2 { synth_weight: true, synth_style: true, word_spacing: 0.0, indent: (0.0, 0.0), hanging: false, each_line: false, tab: 8.0, align_last: None, list_kind: None, list_inside: false, raise: 0.0, marker: None }
     }
 }
 
@@ -72,6 +74,27 @@ pub fn apply(s: &mut Style, name: &str, lv: &str, raw: &str, lctx: &LenCtx) {
         "tab-size" | "-moz-tab-size" => {
             let mut t = cur();
             t.tab = if let Some(n) = parse_number(lv).filter(|n| *n >= 0.0) { n } else if let Some(p) = parse_px(lv, lctx) { p / (lctx.font_size * 0.28).max(1.0) } else { return };
+            s.tx2 = Some(std::rc::Rc::new(t));
+            return;
+        }
+        "vertical-align" => {
+            if crate::layout::standards::on() {
+                return;
+            }
+            let mut t = cur();
+            t.raise = match lv {
+                "baseline" => 0.0,
+                "super" => s.font_size * 0.4,
+                "sub" => -s.font_size * 0.24,
+                "text-top" | "top" => s.font_size * 0.2,
+                "text-bottom" | "bottom" => -s.font_size * 0.2,
+                "middle" => s.font_size * 0.25,
+                _ => match parse_len(lv, lctx) {
+                    Some(Len::Px(p)) => p,
+                    Some(Len::Pct(p)) => p / 100.0 * s.font_size * 1.2,
+                    _ => return,
+                },
+            };
             s.tx2 = Some(std::rc::Rc::new(t));
             return;
         }
