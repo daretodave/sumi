@@ -1,11 +1,21 @@
 name: release
-# git tag v0.1.0 && git push --tags
-#   -> builds native binaries for 5 platforms, tests them, and creates a GitHub Release with the .node files attached.
-#   -> publishes to npm ONLY if the repo variable PUBLISH_NPM is "true" and the secret NPM_TOKEN is set.
+# git tag v0.2.0 && git push --tags
+#   -> builds the native binaries for 5 platforms in 3 tiers (slim, full, max), tests them, and creates a GitHub Release.
+#   -> publishes to npm when the repo variable PUBLISH_NPM is "true":
+#        slim -> @davidkit/sumi        full -> @davidkit/sumi-full        max -> @davidkit/sumi-max
+#      each with its five per-platform packages. Publishing uses npm Trusted Publishing (OIDC); a package's very first
+#      publish needs the NPM_TOKEN secret, because a Trusted Publisher can only be configured once the package exists.
+# Run it by hand (workflow_dispatch) to rehearse: everything builds and is packed, nothing is published unless
+# the "publish" box is ticked.
 on:
   push:
     tags: ['v*']
   workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Really publish to npm (leave off for a rehearsal)'
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -13,33 +23,41 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
+        tier: [slim, full, max]
+        platform:
           - { os: windows-latest,   target: x86_64-pc-windows-msvc,     test: true }
           - { os: ubuntu-latest,    target: x86_64-unknown-linux-gnu,   test: true }
           - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu,  test: true }
           - { os: macos-latest,     target: aarch64-apple-darwin,       test: true }
           - { os: macos-latest,     target: x86_64-apple-darwin,        test: false }
-    runs-on: ${{ matrix.os }}
+    name: build (${{ matrix.tier }}, ${{ matrix.platform.target }})
+    runs-on: ${{ matrix.platform.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - uses: dtolnay/rust-toolchain@stable
-        with: { targets: '${{ matrix.target }}' }
+        with: { targets: '${{ matrix.platform.target }}' }
       - uses: Swatinem/rust-cache@v2
-        with: { key: '${{ matrix.target }}' }
+        with: { key: '${{ matrix.tier }}-${{ matrix.platform.target }}' }
       - run: npm ci
-      - run: npx napi build --platform --release --features node --target ${{ matrix.target }}
+      - name: Build (${{ matrix.tier }})
+        shell: bash
+        run: |
+          features=node
+          if [ "${{ matrix.tier }}" != "slim" ]; then features="node,${{ matrix.tier }}"; fi
+          npx napi build --platform --release --features "$features" --target ${{ matrix.platform.target }}
       - run: npm test
-        if: ${{ matrix.test }}
+        if: ${{ matrix.platform.test }}
       - uses: actions/upload-artifact@v4
         with:
-          name: bindings-${{ matrix.target }}
+          name: bindings-${{ matrix.tier }}-${{ matrix.platform.target }}
           path: '*.node'
           if-no-files-found: error
 
   release:
     needs: build
+    if: ${{ startsWith(github.ref, 'refs/tags/v') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -48,37 +66,63 @@ jobs:
       - uses: actions/download-artifact@v4
         with: { path: artifacts, pattern: 'bindings-*' }
       - name: Create GitHub Release with native binaries
-        if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          ls -R artifacts
-          gh release create "${GITHUB_REF_NAME}" artifacts/*/*.node \
+          mkdir out
+          for d in artifacts/bindings-*; do
+            tier=$(echo "$d" | sed -E 's#artifacts/bindings-(slim|full|max)-.*#\1#')
+            for f in "$d"/*.node; do
+              b=$(basename "$f")
+              if [ "$tier" = "slim" ]; then cp "$f" "out/$b"; else cp "$f" "out/${b/sumi./sumi-$tier.}"; fi
+            done
+          done
+          ls -la out
+          gh release create "${GITHUB_REF_NAME}" out/*.node \
             --title "Sumi ${GITHUB_REF_NAME}" \
             --notes-file .github/release-notes.md --generate-notes
 
   publish:
     needs: build
-    if: ${{ vars.PUBLISH_NPM == 'true' && (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        tier: [slim, full, max]
+    name: npm (${{ matrix.tier }})
     runs-on: ubuntu-latest
     permissions:
       contents: read
       id-token: write
+    env:
+      REAL: ${{ vars.PUBLISH_NPM == 'true' && (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish)) }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 24, registry-url: 'https://registry.npmjs.org' }
       - run: npm ci
+      - run: node scripts/tier-package.mjs ${{ matrix.tier }}
       - uses: actions/download-artifact@v4
-        with: { path: artifacts, pattern: 'bindings-*' }
+        with: { path: artifacts, pattern: 'bindings-${{ matrix.tier }}-*' }
       - run: npx napi create-npm-dirs
       - run: npx napi artifacts
-      # napi publishes the platform packages itself, so it needs the real token (setup-node only exports a dummy placeholder)
-      - run: npx napi prepublish -t npm --no-gh-release
+      - name: Rehearsal (nothing is published)
+        if: ${{ env.REAL != 'true' }}
+        run: |
+          echo "## ${{ matrix.tier }}: would publish" >> "$GITHUB_STEP_SUMMARY"
+          for d in npm/*/; do (cd "$d" && node -e "const p=require('./package.json');console.log('- '+p.name+'@'+p.version)" >> "$GITHUB_STEP_SUMMARY" && npm pack --dry-run 2>&1 | tail -8); done
+          node -e "const p=require('./package.json');console.log('- '+p.name+'@'+p.version+' (root)')" >> "$GITHUB_STEP_SUMMARY"
+          npm pack --dry-run --ignore-scripts 2>&1 | tail -12
+          grep -o "@davidkit/sumi[a-z-]*-linux-x64-gnu" index.js | sort -u
+      # napi publishes the platform packages itself, so it needs the real token when one is set (setup-node only exports a placeholder)
+      - name: Publish platform packages
+        if: ${{ env.REAL == 'true' }}
+        run: npx napi prepublish -t npm --no-gh-release
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-      # the platform packages were just published by the napi step above; --ignore-scripts stops the prepublishOnly hook from uploading them a second time
-      - run: npm publish --access public --provenance --ignore-scripts
+      # the platform packages were just published by the step above; --ignore-scripts stops the prepublishOnly hook from uploading them a second time
+      - name: Publish the package
+        if: ${{ env.REAL == 'true' }}
+        run: npm publish --access public --provenance --ignore-scripts
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
