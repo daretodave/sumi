@@ -42,6 +42,17 @@ pub fn is_gradient_fn(name: &str) -> bool {
 
 /// Parses `linear-gradient(...)`-style functions. Returns `None` for anything invalid.
 pub fn parse_gradient(value: &str, ctx: &LenCtx, current: Rgba) -> Option<Gradient> {
+    // css-extra: `in <colorspace>` interpolation
+    #[cfg(feature = "css-extra")]
+    if let Some(spec) = crate::cssx::interp_spec(value) {
+        let mut g = parse_gradient_base(value, ctx, current)?;
+        crate::cssx::apply_interp(&mut g, &spec);
+        return Some(g);
+    }
+    parse_gradient_base(value, ctx, current)
+}
+
+fn parse_gradient_base(value: &str, ctx: &LenCtx, current: Rgba) -> Option<Gradient> {
     let (name, args) = split_function(value)?;
     let repeating = name.starts_with("repeating-");
     let kind = name.trim_start_matches("repeating-");

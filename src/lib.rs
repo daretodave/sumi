@@ -28,6 +28,8 @@ pub mod css;
 pub mod cssanim; // css-animation: @keyframes sampled at `Options::time`
 #[cfg(feature = "float")]
 pub mod float; // float: CSS floats
+#[cfg(feature = "css-extra")]
+pub mod cssx; // css-extra: nesting, gradient color spaces
 pub mod filter;
 #[cfg(feature = "forms")]
 pub mod forms; // forms: form controls and built-in widgets

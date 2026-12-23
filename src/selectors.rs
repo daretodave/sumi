@@ -250,6 +250,9 @@ pub fn parse_colon(chars: &[char], i: &mut usize, c: &mut Compound, spec: &mut u
             c.extra.push(Simple::Has(v));
             true
         }
+        // css-extra: :lang() / :dir()
+        #[cfg(feature = "css-extra")]
+        ("lang" | "dir", Some(a)) => crate::cssx::lang_dir(&name, &a, c, spec),
         // user-state / unsupported pseudo-classes never match here
         _ => false,
     }

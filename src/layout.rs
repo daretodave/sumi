@@ -124,6 +124,10 @@ fn to_taffy(s: &Style, replaced_ratio: Option<f32>) -> taffy::Style {
         t.align_items = a;
     }
     t.align_self = s.align_self;
+    #[cfg(feature = "css-extra")]
+    if t.align_self.is_none() && crate::cssx::shrinks(s) {
+        t.align_self = Some(taffy::AlignItems::FLEX_START); // css-extra: inline-flex / inline-grid shrink-to-fit
+    }
     if let Some(a) = s.align_content {
         t.align_content = a;
     }
@@ -684,6 +688,8 @@ pub fn build_and_layout(
     }
     let (w, h) = (b.boxes[root].w, b.boxes[root].h);
     crate::borders::fix_fixed(&mut b.boxes, root, w, h); // borders: position:fixed
+    #[cfg(feature = "css-extra")]
+    crate::cssx::fix_fixed_in_transform(&mut b.boxes, root); // css-extra: transformed containing block
     LayoutTree { boxes: b.boxes, root, width: w, height: h }
 }
 

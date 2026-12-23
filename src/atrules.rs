@@ -28,6 +28,14 @@ thread_local! {
 /// Sets the viewport used by media queries and clears per-document state. Call before parsing.
 pub fn begin(width: f32, height: f32, scale: f32) {
     ST.with(|s| *s.borrow_mut() = State { env: Some(Env { width, height, dppx: scale }), ..State::default() });
+    #[cfg(feature = "css-extra")]
+    crate::cssx::begin(); // css-extra: per-document state
+}
+
+/// css-extra: number of declared layers (unlayered rules rank after all of them).
+#[cfg(feature = "css-extra")]
+pub fn layer_count() -> u32 {
+    ST.with(|s| s.borrow().layers.len() as u32)
 }
 
 fn env() -> Env {
@@ -58,6 +66,14 @@ pub fn container_ok(order: usize, dom: &Dom, id: NodeId) -> bool {
     let conds = ST.with(|s| s.borrow().containers.get(&order).cloned());
     let Some(conds) = conds else { return true };
     for (name, cond) in conds {
+        // css-extra: style() queries
+        #[cfg(feature = "css-extra")]
+        if cond.contains("style(") {
+            if !crate::cssx::container_style_ok(&cond, dom, id) {
+                return false;
+            }
+            continue;
+        }
         let Some((w, h)) = crate::values::container_box(dom, id, name.as_deref()) else { return false };
         let e = Env { width: w, height: h, dppx: env().dppx };
         if !eval_cond(&cond, &|leaf| media_leaf(leaf, &e)) {
@@ -180,6 +196,9 @@ pub fn try_parse(css: &str, i: usize, sheet: &mut Stylesheet, order: &mut usize)
                 }
                 _ => (None, prelude.to_string()),
             };
+            // css-extra: [name] style(...) queries
+            #[cfg(feature = "css-extra")]
+            let (cname, cond) = crate::cssx::container_prelude(prelude).unwrap_or((cname, cond));
             crate::css::parse_into(body, sheet, order);
             ST.with(|s| {
                 let mut s = s.borrow_mut();
