@@ -1280,7 +1280,7 @@ fn apply(s: &mut Style, name: &str, value: &str, lctx: &LenCtx) {
             // unknown properties are ignored by design; textfx: typography extras
             crate::textfx::apply(s, name, v, lctx);
             #[cfg(feature = "text-extra")]
-            crate::textx::apply(s, name, &lv); // text-extra:
+            crate::textx::apply(s, name, &lv, lctx); // text-extra:
         }
     }
 }

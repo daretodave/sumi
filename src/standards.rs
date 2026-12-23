@@ -299,6 +299,8 @@ struct IfcData {
     atomics: Vec<(usize, VA)>,
     strut: Mt,
     align: TextAlign,
+    #[cfg(feature = "text-extra")]
+    tx2: Option<Rc<crate::textx::Tx2>>, // text-extra:
     cache: Option<(Option<i64>, Rc<Lay>)>,
 }
 
@@ -592,7 +594,7 @@ impl<'a> Sd<'a> {
         let strut = metrics_of(self.b.eng, parent);
         let block = TextBlock::new(vec![], parent.text_align, WrapMode::None, None, false, parent.font_size, strut.lh);
         let idx = self.mk(style, BoxKind::Text(block), vec![], "#ifc", None);
-        self.ifc.insert(idx, IfcData { items: col.items, atoms: col.atoms, boxes: col.boxes, atomics: col.atomics, strut, align: parent.text_align, cache: None });
+        self.ifc.insert(idx, IfcData { items: col.items, atoms: col.atoms, boxes: col.boxes, atomics: col.atomics, strut, align: parent.text_align, cache: None, #[cfg(feature = "text-extra")] tx2: parent.tx2.clone() });
         Some(idx)
     }
 
@@ -602,6 +604,10 @@ impl<'a> Sd<'a> {
                 NodeKind::Text(t) => {
                     let mut s = process_whitespace(&t, ost.white_space, &mut col.ws);
                     s = apply_transform(&s, ost.text_transform);
+                    #[cfg(feature = "text-extra")]
+                    if !ost.white_space.collapses_spaces() {
+                        s = crate::textx::expand_tabs(&s, ost.tx2.as_deref().map_or(8.0, |t| t.tab)); // text-extra: tab-size
+                    }
                     if s.is_empty() {
                         continue;
                     }
@@ -615,7 +621,14 @@ impl<'a> Sd<'a> {
                             col.atoms.push(Atom {
                                 kind: AtomKind::Text { item, s: tk.s, e: tk.e, sp_e: tk.sp_e },
                                 w: pos[tk.e] - pos[tk.s],
-                                sp: pos[tk.sp_e] - pos[tk.sp_s],
+                                sp: pos[tk.sp_e] - pos[tk.sp_s] + {
+                                    #[cfg(feature = "text-extra")]
+                                    {
+                                        if tk.sp_e > tk.e { ost.tx2.as_deref().map_or(0.0, |t| t.word_spacing) } else { 0.0 } // text-extra: word-spacing
+                                    }
+                                    #[cfg(not(feature = "text-extra"))]
+                                    0.0
+                                },
                                 brk: tk.brk,
                                 owner,
                             });
@@ -864,7 +877,20 @@ fn lay_lines(cx: &mut Cx, idx: usize, width: Option<f32>) -> Rc<Lay> {
         cx.ifc.insert(idx, d);
         return r;
     }
+    #[cfg(not(feature = "text-extra"))]
     let ranges = break_lines(&atoms, width);
+    #[cfg(feature = "text-extra")]
+    let (ranges, line_offs) = match d.tx2.as_deref() {
+        // text-extra: text-indent
+        Some(t) if t.indent != (0.0, 0.0) => indent_ranges(&atoms, width, t),
+        _ => {
+            let r = break_lines(&atoms, width);
+            let o = vec![0.0; r.len()];
+            (r, o)
+        }
+    };
+    #[cfg(feature = "text-extra")]
+    let mut line_no = 0usize;
     let mut open: Vec<usize> = vec![];
     let mut y = 0.0f32;
     for (ls, le) in ranges {
@@ -972,11 +998,23 @@ fn lay_lines(cx: &mut Cx, idx: usize, width: Option<f32>) -> Rc<Lay> {
         let line_h = top + bot;
         let base = y + top;
         #[cfg(feature = "text-extra")]
+        let ind = {
+            line_no += 1;
+            line_offs[line_no - 1]
+        };
+        #[cfg(feature = "text-extra")]
+        let width = width.map(|w| (w - ind).max(0.0));
+        #[cfg(feature = "text-extra")]
+        let last_line = le >= atoms.len() || matches!(slice.last().map(|a| &a.kind), Some(AtomKind::Br));
+        #[cfg(feature = "text-extra")]
+        let eff_align = if last_line { d.tx2.as_deref().and_then(|t| t.align_last).unwrap_or(if d.align == TextAlign::Justify { TextAlign::Left } else { d.align }) } else { d.align };
+        #[cfg(not(feature = "text-extra"))]
+        let eff_align = d.align;
+        #[cfg(feature = "text-extra")]
         let line_w = {
             // text-extra: text-align: justify spreads the free space over the inter-word gaps (not the last line, not before a <br>)
-            let forced = matches!(slice.last().map(|a| &a.kind), Some(AtomKind::Br));
             match width {
-                Some(w) if d.align == TextAlign::Justify && le < atoms.len() && !forced && !gaps.is_empty() && line_w < w => {
+                Some(w) if eff_align == TextAlign::Justify && !gaps.is_empty() && line_w < w => {
                     let per = (w - line_w) / gaps.len() as f32;
                     let sh = |p: f32| per * gaps.iter().filter(|&&g| g <= p + 0.01).count() as f32;
                     for p in pieces.iter_mut() {
@@ -998,11 +1036,13 @@ fn lay_lines(cx: &mut Cx, idx: usize, width: Option<f32>) -> Rc<Lay> {
             }
         };
         // align
-        let off = match (width, d.align) {
+        let off = match (width, eff_align) {
             (Some(w), TextAlign::Center) if line_w < w => (w - line_w) / 2.0,
             (Some(w), TextAlign::Right) if line_w < w => w - line_w,
             _ => 0.0,
         };
+        #[cfg(feature = "text-extra")]
+        let off = off + ind;
         for p in pieces.iter_mut() {
             match p {
                 Piece::Text { x, base: b, owner, .. } => {
@@ -1308,4 +1348,27 @@ pub fn build_and_layout_std(dom: &Dom, styles: &[Option<Rc<Style>>], root_style:
     add_markers(lis, &mut cx, &members);
     let boxes = std::mem::take(&mut cx.b.boxes);
     (boxes, root)
+}
+
+#[cfg(feature = "text-extra")]
+/// Line ranges with `text-indent`: (ranges, indent offset per line).
+fn indent_ranges(atoms: &[Atom], width: Option<f32>, tx: &crate::textx::Tx2) -> (Vec<(usize, usize)>, Vec<f32>) {
+    let ind = tx.indent.0 + tx.indent.1 * width.unwrap_or(0.0);
+    let (mut out, mut offs) = (vec![], vec![]);
+    let (mut pos, mut first) = (0usize, true);
+    while pos < atoms.len() || out.is_empty() {
+        let indented = first != tx.hanging;
+        let o = if indented { ind } else { 0.0 };
+        let w = width.map(|w| (w - o).max(1.0));
+        let (s, e) = break_lines(&atoms[pos..], w).first().copied().unwrap_or((0, 0));
+        out.push((pos + s, pos + e));
+        offs.push(o);
+        let br = e > 0 && atoms[pos + e - 1].kind == AtomKind::Br;
+        first = tx.each_line && br;
+        if e == 0 {
+            break;
+        }
+        pos += e;
+    }
+    (out, offs)
 }
