@@ -1,3 +1,8 @@
+## Sumi 0.2.1
+
+The full and max tiers (`@davidkit/sumi-full`, `@davidkit/sumi-max` and their platform packages) are now published through npm Trusted Publishing from GitHub Actions, with no stored token. Same code as 0.2.0.
+
+---
 ## Sumi 0.2.0
 
 Sumi stops being a small CSS subset, and now comes in three sizes with the same API.
