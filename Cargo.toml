@@ -41,6 +41,28 @@ bundled-font = []
 # N-API bindings for the npm package (@davidkit/sumi). Off by default so Rust users do not pull in napi.
 node = ["dep:napi", "dep:napi-derive"]
 
+# ---- build tiers ------------------------------------------------------------------------------------------------
+# slim (the default feature set): everything in the README's "Supported CSS" table. Small and fast.
+# full: slim + the CSS/HTML features that cost size: floats, tables, multi-column, CSS animations, the rest of text
+#       layout, WOFF2 fonts, form controls, newer CSS syntax.
+# max:  full + the heavy optional pieces: a JavaScript engine with a small DOM, color emoji, system fonts,
+#       hyphenation dictionaries.
+# Every feature below must compile to nothing when it is off: with default features the output stays byte-identical.
+float = []
+table = []
+multicol = []
+css-animation = []
+text-extra = []
+woff2 = []
+forms = []
+css-extra = []
+script = []
+emoji = []
+system-fonts = []
+hyphenation = []
+full = ["float", "table", "multicol", "css-animation", "text-extra", "woff2", "forms", "css-extra"]
+max = ["full", "script", "emoji", "system-fonts", "hyphenation"]
+
 [profile.release]
 lto = "fat"
 codegen-units = 1

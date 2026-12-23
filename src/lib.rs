@@ -122,6 +122,27 @@ pub fn font_face_urls(html_src: &str, css: &str) -> Vec<String> {
     fontface::remote_urls(html_src, css)
 }
 
+/// The build tier this binary was compiled as: "slim" (default), "full" or "max".
+pub fn tier() -> &'static str {
+    if cfg!(feature = "max") {
+        "max"
+    } else if cfg!(feature = "full") {
+        "full"
+    } else {
+        "slim"
+    }
+}
+
+/// The optional features compiled into this binary (empty for the slim build).
+pub fn features() -> Vec<&'static str> {
+    let mut v = vec![];
+    macro_rules! f {
+        ($($n:literal),*) => { $( if cfg!(feature = $n) { v.push($n); } )* };
+    }
+    f!("float", "table", "multicol", "css-animation", "text-extra", "woff2", "forms", "css-extra", "script", "emoji", "system-fonts", "hyphenation");
+    v
+}
+
 /// Renders HTML to PNG bytes.
 pub fn render_png(html_src: &str, opts: &Options) -> Result<Vec<u8>, String> {
     let opts = opts.normalized();
