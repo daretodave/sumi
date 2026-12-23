@@ -73,6 +73,11 @@ pub fn set_on(v: bool) {
     SIDE.with(|s| s.borrow_mut().clear());
 }
 
+#[cfg(feature = "text-extra")]
+pub fn is_list_item(id: NodeId) -> bool {
+    side(id).disp == SD::ListItem
+}
+
 fn side(id: NodeId) -> Side {
     SIDE.with(|s| s.borrow().get(&id).cloned()).unwrap_or(Side { disp: SD::Inline, va: VA::Baseline, list: "disc".into() })
 }
@@ -577,6 +582,21 @@ impl<'a> Sd<'a> {
 
     fn make_ifc(&mut self, parent: &Rc<Style>, ids: &[NodeId]) -> Option<usize> {
         let mut col = Col { items: vec![], atoms: vec![], boxes: vec![], atomics: vec![], ws: WsState { prev_space: true } };
+        #[cfg(feature = "text-extra")]
+        if let Some(m) = parent.tx2.as_deref().and_then(|t| t.marker.clone()).filter(|m| m.inside && m.kind != "none") {
+            // text-extra: list-style-position: inside, the marker is an inline run before the content
+            let s = crate::textx::label(&m.kind, m.n).unwrap_or_else(|| crate::textx::shape_glyph(&m.kind).to_string());
+            let run = self.b.run_style(parent, false);
+            let pos = shape_pos(self.b.eng, &s, &run);
+            col.items.push(TextItem { text: s.clone(), run, style: parent.clone(), pos: pos.clone() });
+            let item = col.items.len() - 1;
+            for tk in tokenize(&s, true, false, false, false) {
+                if tk.e > tk.s || tk.sp_e > tk.sp_s {
+                    col.atoms.push(Atom { kind: AtomKind::Text { item, s: tk.s, e: tk.e, sp_e: tk.sp_e }, w: pos[tk.e] - pos[tk.s], sp: pos[tk.sp_e] - pos[tk.sp_s], brk: false, owner: None });
+                }
+            }
+            col.ws.prev_space = true;
+        }
         self.collect(ids, None, parent, &mut col);
         if col.atoms.is_empty() {
             return None;
@@ -1193,7 +1213,17 @@ fn add_markers(lis: Vec<(usize, NodeId)>, cx: &mut Cx, root_members: &[usize]) {
             continue;
         }
         let Some(style) = cx.b.styles[id].clone() else { continue };
-        let kind = side(id).list;
+        #[allow(unused_mut)]
+        let mut kind = side(id).list;
+        #[cfg(feature = "text-extra")]
+        let mk = style.tx2.as_deref().and_then(|t| t.marker.clone()); // text-extra: list-style-type set, position
+        #[cfg(feature = "text-extra")]
+        if let Some(m) = &mk {
+            if m.inside {
+                continue;
+            }
+            kind = m.kind.clone();
+        }
         if kind == "none" {
             continue;
         }
@@ -1231,6 +1261,10 @@ fn add_markers(lis: Vec<(usize, NodeId)>, cx: &mut Cx, root_members: &[usize]) {
             }
             _ => {
                 // numbered
+                #[cfg(feature = "text-extra")]
+                let ext_text = mk.as_ref().and_then(|m| crate::textx::label(&m.kind, m.n));
+                #[cfg(not(feature = "text-extra"))]
+                let ext_text: Option<String> = None;
                 let n = {
                     let dom = cx.b.dom;
                     let parent = dom.nodes[id].parent;
@@ -1256,7 +1290,7 @@ fn add_markers(lis: Vec<(usize, NodeId)>, cx: &mut Cx, root_members: &[usize]) {
                     "upper-alpha" => ((b'A' + ((n - 1).rem_euclid(26)) as u8) as char).to_string(),
                     _ => n.to_string(),
                 };
-                let text = format!("{label}. ");
+                let text = ext_text.unwrap_or_else(|| format!("{label}. "));
                 let run = cx.b.run_style(&style, false);
                 let pos = shape_pos(cx.b.eng, &text, &run);
                 let fw = pos[text.len()];

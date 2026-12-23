@@ -308,7 +308,7 @@ impl Style {
             text_shadow: parent.text_shadow.clone(),
             fx: parent.fx.clone(), // textfx:
             #[cfg(feature = "text-extra")]
-            tx2: parent.tx2.clone(), // text-extra:
+            tx2: crate::textx::inherit(&parent.tx2), // text-extra:
             visible: parent.visible,
             custom: parent.custom.clone(),
             ..Style::default()
@@ -470,6 +470,8 @@ fn compute_element(cx: &StyleCtx, id: NodeId, parent: &Style) -> Style {
     // flow: record display / vertical-align / list-style for standards mode
     if crate::layout::standards::on() {
         crate::layout::standards::record(id, dom.nodes[id].parent, &resolved, &lctx);
+        #[cfg(feature = "text-extra")]
+        crate::textx::list_marker(dom, id, &mut style, crate::layout::standards::is_list_item(id)); // text-extra: list markers
     }
     crate::borders::finish(&mut style); // borders: late-bound currentcolor
     style
@@ -1280,7 +1282,7 @@ fn apply(s: &mut Style, name: &str, value: &str, lctx: &LenCtx) {
             // unknown properties are ignored by design; textfx: typography extras
             crate::textfx::apply(s, name, v, lctx);
             #[cfg(feature = "text-extra")]
-            crate::textx::apply(s, name, &lv, lctx); // text-extra:
+            crate::textx::apply(s, name, &lv, v, lctx); // text-extra:
         }
     }
 }
