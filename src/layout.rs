@@ -473,6 +473,25 @@ impl<'a> Builder<'a> {
         idx
     }
 
+    /// A part of a line that is already laid out: a box without a node in the layout tree.
+    fn piece(&mut self, style: Style, kind: BoxKind, tag: &str) -> usize {
+        self.boxes.push(LBox {
+            style: Rc::new(style),
+            kind,
+            children: vec![],
+            tag: tag.to_string(),
+            node: TNode::new(0),
+            x: 0.0,
+            y: 0.0,
+            w: 0.0,
+            h: 0.0,
+            exact_w: 0.0,
+            border: [0.0; 4],
+            padding: [0.0; 4],
+        });
+        self.boxes.len() - 1
+    }
+
     fn style_of(&self, id: NodeId) -> Option<&Rc<Style>> {
         self.styles[id].as_ref()
     }

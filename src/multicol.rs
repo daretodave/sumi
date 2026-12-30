@@ -375,33 +375,56 @@ pub fn layout_passes(h: &mut dyn Host) {
         }
         h.run();
     }
-    // 2. column breaks and heights, one container at a time (inner containers first)
-    for pi in 0..plans.len() {
-        let Some(g) = geometry(&plans[pi], h.boxes()) else { continue };
-        let m = plans[pi].style.mcol.clone().unwrap_or_default();
-        let nflow = plans[pi].segs.iter().filter(|s| s.kind == Kind::Flow).count();
-        let cont = &h.boxes()[plans[pi].container];
-        let avail = match (plans[pi].style.height, nflow) {
-            (Len::Px(_), 1) => Some((cont.h - cont.border[0] - cont.border[2] - cont.padding[0] - cont.padding[2]).max(0.0)),
-            _ => None,
-        };
+    // 2. column breaks and heights, inner containers first; those that are not inside one another settle together
+    let depth = nesting(h.boxes(), &plans);
+    for level in (0..=depth.iter().copied().max().unwrap_or(0)).rev() {
         let mut any = false;
-        for si in 0..plans[pi].segs.len() {
-            let seg = plans[pi].segs[si].clone();
-            if seg.kind != Kind::Flow {
-                continue;
+        for pi in (0..plans.len()).filter(|&i| depth[i] == level) {
+            let Some(g) = geometry(&plans[pi], h.boxes()) else { continue };
+            let m = plans[pi].style.mcol.clone().unwrap_or_default();
+            let nflow = plans[pi].segs.iter().filter(|s| s.kind == Kind::Flow).count();
+            let cont = &h.boxes()[plans[pi].container];
+            let avail = match (plans[pi].style.height, nflow) {
+                (Len::Px(_), 1) => Some((cont.h - cont.border[0] - cont.border[2] - cont.padding[0] - cont.padding[2]).max(0.0)),
+                _ => None,
+            };
+            for si in 0..plans[pi].segs.len() {
+                let seg = plans[pi].segs[si].clone();
+                if seg.kind != Kind::Flow {
+                    continue;
+                }
+                let total = h.boxes()[seg.f].h;
+                let (starts, zh) = fragment(h.boxes(), seg.f, total, g.n, m.fill_auto, avail);
+                h.patch(seg.z, &mut |t| t.size.height = taffy::Dimension::length(zh));
+                plans[pi].res[si] = Some(Res { cw: g.cw, gap: g.gap, starts, zh });
+                any = true;
             }
-            let total = h.boxes()[seg.f].h;
-            let (starts, zh) = fragment(h.boxes(), seg.f, total, g.n, m.fill_auto, avail);
-            h.patch(seg.z, &mut |t| t.size.height = taffy::Dimension::length(zh));
-            plans[pi].res[si] = Some(Res { cw: g.cw, gap: g.gap, starts, zh });
-            any = true;
         }
         if any {
             h.run();
         }
     }
     PLANS.with(|p| *p.borrow_mut() = plans);
+}
+
+/// For every plan, how many column containers its container is in.
+fn nesting(boxes: &[LBox], plans: &[Plan]) -> Vec<usize> {
+    let mut parent = vec![usize::MAX; boxes.len()];
+    for (i, b) in boxes.iter().enumerate() {
+        for &c in &b.children {
+            parent[c] = i;
+        }
+    }
+    let containers: std::collections::HashSet<usize> = plans.iter().map(|p| p.container).collect();
+    let around = |mut i: usize| {
+        let mut n = 0;
+        while let Some(&p) = parent.get(i).filter(|&&p| p != usize::MAX) {
+            n += containers.contains(&p) as usize;
+            i = p;
+        }
+        n
+    };
+    plans.iter().map(|p| around(p.container)).collect()
 }
 
 // ---------------------------------------------------------------------------------------------

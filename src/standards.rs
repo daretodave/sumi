@@ -1803,7 +1803,7 @@ fn finalize_ifc(cx: &mut Cx, idx: usize) {
         (st.opacity, st.fx, st.mix_blend, st.isolate) = (s.opacity, s.fx.clone(), s.mix_blend, s.isolate);
         (st.position, st.z_index) = (s.position, s.z_index);
         crate::borders::ext(&mut st).stacking = true;
-        let c = cx.b.make_box(Rc::new(st), BoxKind::Container, vec![], "#group", None);
+        let c = cx.b.piece(st, BoxKind::Container, "#group");
         let b = &mut cx.b.boxes[c];
         (b.x, b.y, b.w, b.h) = (x0, y0, x1 - x0, y1 - y0);
         at.insert(c, (x0, y0));
@@ -1855,7 +1855,7 @@ fn finalize_ifc(cx: &mut Cx, idx: usize) {
             st.bg_positions = vec![(Len::Px(-before), Len::Px(0.0)); n];
             st.bg_repeats = vec![(false, false); n];
         }
-        let c = cx.b.make_box(Rc::new(st), BoxKind::Container, vec![], "#inline", None);
+        let c = cx.b.piece(st, BoxKind::Container, "#inline");
         let b = &mut cx.b.boxes[c];
         (b.x, b.y, b.w, b.h, b.border) = (x0, y0, x1 - x0, y1 - y0, borders);
         placed.push((c, home(Some(bx))));
@@ -1876,7 +1876,7 @@ fn finalize_ifc(cx: &mut Cx, idx: usize) {
                 let (w, h) = block.layout(cx.b.eng, None);
                 let bo = block.lines().first().map(|l| l.baseline).unwrap_or(0.0);
                 let (dx, dy) = moved(owner);
-                let c = cx.b.make_box(Rc::new(Style::inherit_from(&it.style)), BoxKind::Text(block), vec![], "#text", None);
+                let c = cx.b.piece(Style::inherit_from(&it.style), BoxKind::Text(block), "#text");
                 let b = &mut cx.b.boxes[c];
                 (b.x, b.y, b.w, b.h) = (x + dx, base.round() - bo + dy, w.ceil() + 2.0, h);
                 placed.push((c, home(owner)));
@@ -1897,7 +1897,7 @@ fn finalize_ifc(cx: &mut Cx, idx: usize) {
                 // The painter sets right-to-left text against the right edge of its box.
                 let x = if rtl { x - block.lines().first().map_or(0.0, |l| l.glyphs.iter().map(|g| g.x - l.x_shift).fold(f32::INFINITY, f32::min).clamp(0.0, bw)) } else { x };
                 let (dx, dy) = moved(owner);
-                let c = cx.b.make_box(Rc::new(Style::inherit_from(&it.style)), BoxKind::Text(block), vec![], "#text", None);
+                let c = cx.b.piece(Style::inherit_from(&it.style), BoxKind::Text(block), "#text");
                 let b = &mut cx.b.boxes[c];
                 (b.x, b.y, b.w, b.h) = (x + dx, base.round() - bo + dy, bw, fh);
                 // Text that a background is clipped to goes into that background.
@@ -2220,11 +2220,13 @@ pub fn build_and_layout_std(dom: &Dom, styles: &[Option<Rc<Style>>], root_style:
     #[cfg(feature = "float")]
     floatlay::settle(&mut cx, &mut top, root, root_node, avail, &members); // float:
     read_members(&mut cx, &top, &members);
+    #[cfg(feature = "multicol")]
+    let base = cx.b.boxes.len();
     finalize_members(&mut cx, &members);
     #[cfg(feature = "multicol")]
     {
         // multicol: column widths, break positions and heights (re-runs layout)
-        let mut host = McHost { cx: &mut cx, top: &mut top, root: root_node, avail, members: &members };
+        let mut host = McHost { cx: &mut cx, top: &mut top, root: root_node, avail, members: &members, base };
         crate::multicol::layout_passes(&mut host);
     }
     let lis = std::mem::take(&mut sd.lis);
@@ -2244,11 +2246,13 @@ pub(super) fn layout_with_lines(b: &mut Builder, root: usize, avail: Size<Availa
     let mut cx = Cx { b, ifc, detached, laid: HashMap::new(), measuring: false, #[cfg(feature = "float")] flt: floatlay::new_map(), #[cfg(feature = "float")] has_floats: false };
     run_tree(&mut cx, &mut top, root_node, avail);
     read_members(&mut cx, &top, &members);
+    #[cfg(feature = "multicol")]
+    let base = cx.b.boxes.len();
     finalize_members(&mut cx, &members);
     #[cfg(feature = "multicol")]
     {
         // multicol: column widths, break positions and heights, then slice the flows into columns
-        crate::multicol::layout_passes(&mut McHost { cx: &mut cx, top: &mut top, root: root_node, avail, members: &members });
+        crate::multicol::layout_passes(&mut McHost { cx: &mut cx, top: &mut top, root: root_node, avail, members: &members, base });
         crate::multicol::slice_all(&mut cx.b.boxes);
     }
 }
@@ -2261,6 +2265,8 @@ struct McHost<'a, 'b, 'c> {
     root: TNode,
     avail: Size<AvailableSpace>,
     members: &'a [usize],
+    /// Number of boxes before the lines got theirs.
+    base: usize,
 }
 
 #[cfg(feature = "multicol")]
@@ -2278,6 +2284,9 @@ impl crate::multicol::Host for McHost<'_, '_, '_> {
     }
     fn run(&mut self) {
         run_tree(self.cx, self.top, self.root, self.avail);
+        // The lines get new boxes.
+        self.cx.b.boxes.truncate(self.base);
+        self.cx.laid.values_mut().for_each(|l| l.done = None);
         read_members(self.cx, self.top, self.members);
         finalize_members(self.cx, self.members);
     }
