@@ -228,7 +228,7 @@ fn main() {
 A **fontless build** is one flag away, which saves about 1.3 MB of binary. You then pass your own fonts through `Options::fonts`:
 
 ```toml
-sumi-render = { version = "0.1", default-features = false }
+sumi-render = { version = "0.3", default-features = false }
 ```
 
 ## Build from source
@@ -397,9 +397,11 @@ longer LZW runs); Sumi keeps finer palettes and the frame-delta trick only helps
 ## Behavior (defaults)
 
 - Block tags without a `display` of their own (`div section article header footer main nav aside ul ol li p h1-h6
-  blockquote figure body ...`, and `<img>` / `<svg>` outside of text) are stacked: their parent acts as `display:flex;
-  flex-direction:column`. An explicit `display:flex` or `display:grid` (or any flex container property such as
-  `flex-direction`/`gap`/`align-items`) makes children flex or grid items.
+  blockquote figure body ...`, and unknown tags) are stacked: their parent acts as `display:flex; flex-direction:column`.
+  An explicit `display:flex` or `display:grid` (or any flex container property such as `flex-direction`/`gap`/
+  `align-items`) makes children flex or grid items.
+- An `<img>` or `<svg>` stands in the line when there is text next to it (an icon and its label) or when it is inside an
+  inline element such as a link. Between blocks it is a block of its own, without the gap a browser leaves below it.
 - Text and inline elements flow in lines and wrap, as in a browser. That covers the usual inline tags (`span b strong i
   em u a code small mark s sub sup ...`) and everything with an inline `display`: `inline` on any tag, `inline-block`,
   `inline-flex`, `inline-grid`, and in the full tier form controls, `<label>` and `inline-table`. Inline elements take
@@ -426,8 +428,9 @@ The flex-column default is convenient for cards and is what existing users rely 
 - `<img>` and `<svg>` stand in the line of text like any inline element;
 - `ul` / `ol` markers (disc, circle, square, numbers).
 
-Lines of text, `display:flex` and `display:grid` work the same in both modes. `float` / `clear` and tables need the full
-tier.
+Lines of text, `display:flex` and `display:grid` work the same in both modes. (One difference is left: a
+paragraph of nothing but text keeps the line height of earlier versions in the default mode, 19.36px for 16px Inter. With
+a box in one of its lines, and in standards mode, it is 20px as in Chrome.) `float` / `clear` and tables need the full tier.
 
 ## Supported CSS
 
@@ -435,7 +438,7 @@ This table is the **slim** tier, the default build, as of 0.3.0. The [full and m
 
 | area | supported | partial or not yet |
 |---|---|---|
-| display | `flex`, `grid`, `none`, `contents`, `inline`, `inline-block`, `inline-flex`, `inline-grid`; with `standards` also browser block layout with `block`, `flow-root`, `list-item` | `table`, `float`, multi-column (full tier) |
+| display | `flex`, `grid`, `none`, `inline`, `inline-block`, `inline-flex`, `inline-grid`; with `standards` also browser block layout with `block`, `flow-root`, `list-item`, and `contents` | `table`, `float`, multi-column (full tier) |
 | flex | direction, wrap, justify-content, align-items/self/content, gap, flex/grow/shrink/basis, order | |
 | grid | `grid-template-columns/rows` (px, %, fr, auto, min/max-content, `minmax()`, `fit-content()`, `repeat()` with auto-fill/auto-fit, named lines), `grid-template-areas`, `grid-area/row/column` (span, negative and named lines), `grid-auto-flow` (dense), `grid-auto-rows/columns`, justify/align/place items, self and content, the `grid` and `grid-template` shorthands | subgrid, masonry, `calc()` inside track sizes |
 | box | width/height/min/max, aspect-ratio, margin/padding (auto margins), box-sizing, logical properties (`inline-size`, `margin-inline`, ...) | |
@@ -449,7 +452,7 @@ This table is the **slim** tier, the default build, as of 0.3.0. The [full and m
 | background | color, multiple layers, `linear-`, `radial-` and `conic-gradient` (+ repeating, color hints, hard stops), `url(data:)`, size/position (3 and 4 values)/repeat (`space`, `round`), `background-clip` (`text`, `padding-box`, `content-box`), `background-origin`, `image-set()` | gradient interpolation is always sRGB |
 | effects | opacity, box-shadow (multiple, blur, spread, inset), text-shadow, `filter` (blur, brightness, contrast, grayscale, hue-rotate, invert, opacity, saturate, sepia, drop-shadow), `backdrop-filter`, `clip-path` (inset, circle, ellipse, polygon, path), `mask-image` (gradients and data images, size/position/repeat/mode/composite), `mix-blend-mode`, `background-blend-mode`, `isolation`, overflow hidden/clip (rounded) | conic gradients as mask images, `mask-clip` / `mask-origin`, SVG filter references (`url(#f)`) on HTML elements |
 | transforms | translate/scale/rotate/skew/matrix, the individual `translate` / `rotate` / `scale` properties, 3D (`perspective`, `rotateX/Y`, `rotate3d`, `translate3d`, `matrix3d`, `perspective-origin`, `backface-visibility`, `preserve-3d` with depth sorting) | intersecting 3D planes are not split |
-| text | font-family/size/weight/style, the `font` shorthand, line-height, letter-spacing, text-align, text-transform, text-decoration (underline/overline/line-through; solid, double, dotted, dashed, wavy; color, thickness, offset), `-webkit-text-stroke`, `paint-order`, `text-wrap: balance`, white-space, word-break, overflow-wrap, text-overflow: ellipsis, line-clamp, `vertical-align`, `<sub>` / `<sup>`, soft hyphens, right-to-left text, `font-feature-settings`, `font-variant-*`, `font-kerning` | `text-indent`, `word-spacing`, automatic hyphenation, variable-font axes, vertical writing, color emoji, system font fallback (only bundled and passed fonts are used) |
+| text | font-family/size/weight/style, the `font` shorthand, line-height, letter-spacing, text-align, text-transform, text-decoration (underline/overline/line-through; solid, double, dotted, dashed, wavy; color, thickness, offset), `-webkit-text-stroke`, `paint-order`, `text-wrap: balance`, white-space, word-break, overflow-wrap, text-overflow: ellipsis, line-clamp, `vertical-align`, `<sub>` / `<sup>`, soft hyphens, `<wbr>`, right-to-left text, `font-feature-settings`, `font-variant-*`, `font-kerning` | `dir` and `direction` (a paragraph runs in the direction of its first letter), `text-indent`, `word-spacing`, automatic hyphenation, variable-font axes, vertical writing, color emoji, system font fallback (only bundled and passed fonts are used) |
 | svg | inline `<svg>`, `<img src="data:image/svg+xml,...">` and SVG backgrounds: shapes, paths (all commands), `<use>` / `<symbol>`, gradients, patterns, `clipPath`, masks, strokes and dashes, transforms, `<text>`, `<image>`, basic filters, `currentColor`, `viewBox` + `preserveAspectRatio`, page CSS reaching into the SVG | markers, `textPath`, the less common filter primitives |
 | images | `<img src="data:...">` PNG/JPEG/WebP/GIF/SVG, width/height attrs, object-fit/position, `image-rendering: pixelated` | remote URLs (pre-inline them) |
 

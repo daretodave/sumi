@@ -292,3 +292,11 @@ both('inline-table takes a percentage of the line', (t, m) => {
   const cells = find(box('<div style="width:300px"><table style="display:inline-table;width:50%;border-spacing:0"><tr><td style="padding:0">a</td><td style="padding:0">b</td></tr></table></div>', m), (n) => n.tag === 'td');
   t.assert.ok(Math.abs(cells[0].width + cells[1].width - 150) < 1);
 });
+
+both('very deep nesting neither crashes nor hangs', (t, m) => {
+  for (const open of ['<b>', '<b style="display:inline-block">a ', '<b style="display:inline-flex">a ', '<b style="display:inline-table">a ', '<table><tr><td>a ', '<div>']) {
+    const t0 = performance.now();
+    t.assert.ok(sumi.renderSync(open.repeat(400) + 'x', { width: 300, height: 60, ...m }).length > 100, open);
+    t.assert.ok(performance.now() - t0 < 20000, `${open} took ${performance.now() - t0} ms`);
+  }
+});

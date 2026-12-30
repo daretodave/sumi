@@ -258,6 +258,9 @@ pub trait Run {
     fn lbox(&mut self, i: usize) -> &mut LBox;
 }
 
+/// Tables nested deeper than this are laid out as blocks. No page has them, and every level takes a lot of stack.
+const MAX_NESTED: usize = 100;
+
 thread_local! {
     static REG: RefCell<HashMap<usize, Table>> = RefCell::new(HashMap::new());
     static DEPTH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -553,6 +556,9 @@ struct Placed {
 }
 
 pub fn build<H: Host>(h: &mut H, dom: &Dom, styles: &[Option<Rc<Style>>], id: NodeId) -> Option<usize> {
+    if DEPTH.with(|d| d.get()) >= MAX_NESTED {
+        return None;
+    }
     let style = styles[id].clone()?;
     let tb = style.tbl.clone()?;
     let (tstyle, ttbl, children): (Rc<Style>, Rc<TblStyle>, Vec<NodeId>) = match tb.disp {

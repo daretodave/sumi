@@ -4,34 +4,48 @@
 
 - `display: inline` on any tag; `inline-block`, `inline-flex`, `inline-grid` and (full tier) `inline-table`;
 - form controls and their `<label>` (full tier), so `<input type="checkbox"> Remember me` is one line;
-- padding, margins, borders, radius, gradients, opacity and `position: relative` on inline elements, split properly when they wrap;
+- an `<img>` or `<svg>` next to text, and images inside a link (they used to disappear);
+- padding, margins, borders, radius, gradients and `position: relative` on inline elements, split properly when they wrap; `opacity`, `filter`, `mask`, `clip-path`, blend modes and `z-index` on them;
 - `vertical-align`, `<sub>` and `<sup>`, gradient text on a `<span>`, `text-overflow`, `line-clamp`, `text-wrap: balance` and `text-align: justify` together with boxes in the line;
-- images inside a link (they used to disappear), blocks inside a `<span>`, positioned children inside inline text;
-- line breaks in the same places as Chrome, soft hyphens, and right-to-left text with boxes in it.
+- blocks inside a `<span>` or a link, positioned children inside inline text, soft hyphens, `<wbr>`, and right-to-left text with boxes in it.
 
-Both modes now share one line engine, so `standards: true` gains all of this too.
+Both modes now share this line engine, so `standards: true` gains all of it too.
 
 One thing to know: as in browsers, `width` and `height` do nothing on `display: inline`. For a box of a fixed size in a line of text use `inline-block`.
 
+**Form controls (full tier)**
+
+- Check boxes and radio buttons keep their native look when CSS gives every `input` a border, background or padding (they used to turn into empty boxes). The mark grows with the box, `width: auto` is 13px, a light `accent-color` gets a dark mark, and only `appearance: none` makes a plain box, as in browsers.
+- `display: block` no longer pulls the parts of a control apart: values start at the left, button labels are centered, the arrow of a `<select>` stands at its right edge.
+- Progress bars, meters and sliders can be styled the usual way (`appearance: none` with `::-webkit-progress-bar`, `::-webkit-slider-thumb` and friends).
+- The frame of a `<fieldset>` starts at the middle of its `<legend>` and is closed.
+- `.form ::placeholder` matches.
+
 **Fixed**
 
+- A few thousand unclosed tags could crash the process, in both modes. Nesting is now capped at 512 levels, like in Chrome.
+- `standards: true` took exponential time on nested inline elements: 22 nested `<b>` took 3 seconds.
+- In columns of a fractional width (three `flex: 1` in 400px) a paragraph could wrap once more than it was measured for and run into what follows.
+- A check box beside a long label in a flex row was squeezed to a sliver. With `standards: true` the same happened to any `inline-block` in a flex row.
+- `font-size: 0` on a parent takes away the gaps between inline-blocks.
 - `filter`, `clip-path` and `mask` were applied again to every element inside the one that has them.
 - `-webkit-text-stroke`, decoration styles and font features now reach child elements.
-- Indentation in `<pre>` was lost in the default mode.
-- `standards: true` took exponential time on nested inline elements (22 nested `<b>` took 3 seconds), and a few thousand unclosed tags could crash the process. Nesting is now capped at 512 levels, like in Chrome.
+- `visibility: hidden` on a `<span>` in a plain paragraph, and indentation in `<pre>`, were lost in the default mode.
+- `&#146;` and other references between 128 and 159 give the characters a browser shows.
 - Full tier: a crash with `columns` in a table cell and with a float beside a table; `vertical-align: middle` moved the text inside table cells and badges.
-- Full tier: check boxes and radio buttons keep their native look when CSS gives every `input` a border, background or padding (they used to turn into empty boxes). The mark grows with the box, `width: auto` is 13px, a light `accent-color` gets a dark mark, and only `appearance: none` makes a plain box, as in browsers.
-- Full tier: progress bars, meters and sliders can be styled the usual way (`appearance: none` with `::-webkit-progress-bar`, `::-webkit-slider-thumb` and friends). They used to stay thin and off-center. `.form ::placeholder` now matches too.
-- A check box beside a long label in a flex row was squeezed to a sliver. In `standards: true` the same happened to any `inline-block` in a flex row.
 
 **What looks different after upgrading**
 
-Plain text, flexbox and grid render byte for byte as in 0.2.2. These do not:
+In the default mode, plain text, flexbox and grid render byte for byte as in 0.2.2. These do not:
 
-- `inline-block`, `inline-flex`, `inline-grid` children and form controls are no longer stacked. If you relied on that, use `display: block` or put them in a flex column.
-- `padding`, `margin`, `border` and `vertical-align` on inline elements now take effect, `<sub>` and `<sup>` leave the baseline, and an absolutely positioned child no longer splits the text around it.
-- A background, border or padding on a check box or radio button without `appearance: none` is no longer drawn (full tier).
-- Everything else listed under Fixed.
+- `inline-block`, `inline-flex`, `inline-grid` children and form controls are no longer stacked over the full width. They stand in the line and are as wide as their content. If you relied on that, use `display: block` or put them in a flex column.
+- An `<img>` or `<svg>` directly next to text stands beside it instead of above it.
+- A paragraph with a box in it has Chrome's line height in all of its lines, 20px instead of 19.36px for 16px Inter, so an image with automatic height can grow by a few pixels.
+- `padding`, `margin`, `border` and `vertical-align` on inline elements take effect, `<sub>` and `<sup>` leave the baseline, and an absolutely positioned child no longer splits the text around it.
+- A background, border or padding on a check box or radio button without `appearance: none` is not drawn (full tier).
+- `columns` on an `inline-block` or a table cell is ignored (full tier).
+- `layout()` reports line boxes: `#ifc`, with `#inline`, `#group` and `#text` inside.
+- `standards: true` moves closer to Chrome in many places, and so does everything listed under Fixed.
 
 ---
 ## Sumi 0.2.2
