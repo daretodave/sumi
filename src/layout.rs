@@ -128,6 +128,8 @@ struct Builder<'a> {
     own: Vec<bool>,
     /// Height of the canvas, if set.
     view_h: Option<f32>,
+    /// Something in the document is aligned to the baselines of its text.
+    baselines: bool,
 }
 
 fn dim(l: Len) -> Dimension {
@@ -418,6 +420,7 @@ impl<'a> Builder<'a> {
             hoisted: vec![],
             own: vec![],
             view_h: None,
+            baselines: styles.iter().flatten().any(|s| [s.align_items, s.align_self].contains(&Some(taffy::AlignItems::BASELINE))),
         }
     }
 
@@ -968,6 +971,20 @@ fn measure_box(b: &mut LBox, eng: &mut TextEngine, known: Size<Option<f32>>, ava
     }
 }
 
+/// First and last baseline of a text box that is `width` wide, from its top edge.
+fn text_baselines(b: &mut LBox, eng: &mut TextEngine, width: f32, parent: Option<f32>) -> taffy::Baselines {
+    let BoxKind::Text(t) = &mut b.kind else { return taffy::Baselines::NONE };
+    if t.is_empty() {
+        return taffy::Baselines::NONE;
+    }
+    let s = &b.style;
+    let pad = |k: usize| s.padding[k].resolve(parent.unwrap_or(0.0)).unwrap_or(0.0) + s.border_width[k];
+    t.layout(eng, Some((width - pad(1) - pad(3)).max(0.0)));
+    let lines = t.lines();
+    let at = |l: Option<&crate::text::LineInfo>| l.map(|l| pad(0) + l.baseline);
+    taffy::Baselines { first: at(lines.first()), last: at(lines.last()) }
+}
+
 /// Builds the box tree for `dom` and runs layout.
 pub fn build_and_layout(
     dom: &Dom,
@@ -1022,20 +1039,25 @@ pub fn build_and_layout(
         return finish(b.boxes, root);
     }
     {
-        let Builder { tree, boxes, eng, .. } = &mut b;
+        let Builder { tree, boxes, eng, baselines, .. } = &mut b;
         tree.compute_layout_with_measure(root_node, avail, |inputs, _node, ctx, style| {
-            taffy::compute_leaf_layout(
+            let (parent, leaf) = (inputs.parent_size.width, ctx.copied());
+            let mut out = taffy::compute_leaf_layout(
                 inputs,
                 style,
                 |_, _| 0.0,
-                |known, avail| match ctx {
+                |known, avail| match leaf {
                     #[cfg(feature = "table")]
-                    Some(idx) => table::measure_def(boxes, eng, *idx, known, avail), // table:
+                    Some(idx) => table::measure_def(boxes, eng, idx, known, avail), // table:
                     #[cfg(not(feature = "table"))]
-                    Some(idx) => measure_box(&mut boxes[*idx], eng, known, avail),
+                    Some(idx) => measure_box(&mut boxes[idx], eng, known, avail),
                     None => Size::ZERO,
                 },
-            )
+            );
+            if let (true, Some(idx)) = (*baselines, leaf) {
+                out.baselines = text_baselines(&mut boxes[idx], eng, out.size.width, parent);
+            }
+            out
         })
         .expect("layout");
     }

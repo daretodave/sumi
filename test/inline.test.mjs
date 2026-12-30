@@ -300,3 +300,15 @@ both('very deep nesting neither crashes nor hangs', (t, m) => {
     t.assert.ok(performance.now() - t0 < 20000, `${open} took ${performance.now() - t0} ms`);
   }
 });
+
+both('align-items:baseline aligns the text, not the bottom edges', (t, m, render) => {
+  // The letter H stands on the baseline: its lowest dark row is the same in both items.
+  const foot = (png, x0, x1) => { for (let y = png.height - 1; y >= 0; y--) for (let x = x0; x < x1; x++) if (px(png, x, y)[0] < 110) return y; return -1; };
+  for (const box2 of ['display:flex', 'display:grid;grid-template-columns:80px 80px']) {
+    for (const small of ['H', 'H<br>H', '<b style="display:inline-block;padding:3px">H</b>']) {
+      const png = render(`<div style="${box2};align-items:baseline"><span style="font-size:48px;width:80px">H</span><span style="font-size:14px;width:80px">${small.replace('<br>H', '<br><i style="color:#fff">H</i>')}</span></div>`, { height: 90 });
+      const [big, little] = [foot(png, 0, 60), foot(png, 80, 120)];
+      t.assert.ok(Math.abs(big - little) <= 1, `${box2}, ${small}: ${big} and ${little}`);
+    }
+  }
+});

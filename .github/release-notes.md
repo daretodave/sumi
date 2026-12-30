@@ -27,6 +27,7 @@ One thing to know: as in browsers, `width` and `height` do nothing on `display: 
 - `standards: true` took exponential time on nested inline elements: 22 nested `<b>` took 3 seconds.
 - In columns of a fractional width (three `flex: 1` in 400px) a paragraph could wrap once more than it was measured for and run into what follows.
 - A check box beside a long label in a flex row was squeezed to a sliver. With `standards: true` the same happened to any `inline-block` in a flex row.
+- `align-items: baseline` aligns the text of flex and grid items (a big number and its unit). It used to align their bottom edges.
 - `font-size: 0` on a parent takes away the gaps between inline-blocks.
 - `filter`, `clip-path` and `mask` were applied again to every element inside the one that has them.
 - `-webkit-text-stroke`, decoration styles and font features now reach child elements.
@@ -37,7 +38,7 @@ One thing to know: as in browsers, `width` and `height` do nothing on `display: 
 
 **What looks different after upgrading**
 
-In the default mode, plain text, flexbox and grid render byte for byte as in 0.2.2. These do not:
+In the default mode, plain text, flexbox and grid render byte for byte as in 0.2.2 (`align-items: baseline` and an inherited `text-wrap: balance` aside). These do not:
 
 - `inline-block`, `inline-flex`, `inline-grid` children and form controls are no longer stacked over the full width. They stand in the line and are as wide as their content. If you relied on that, use `display: block` or put them in a flex column.
 - An `<img>` or `<svg>` directly next to text stands beside it instead of above it.

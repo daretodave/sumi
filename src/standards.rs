@@ -999,15 +999,25 @@ fn split_words(b: &mut Builder, outer: &Style, col: &mut Col) -> (Rc<str>, bool)
 
 fn run_tree(cx: &mut Cx, tree: &mut TaffyTree<usize>, node: TNode, avail: Size<AvailableSpace>) {
     tree.compute_layout_with_measure(node, avail, |inputs, _n, ctx, style| {
-        taffy::compute_leaf_layout(
+        let (parent, leaf) = (inputs.parent_size.width, ctx.copied());
+        let mut out = taffy::compute_leaf_layout(
             inputs,
             style,
             |_, _| 0.0,
-            |known, av| match ctx {
-                Some(i) => measure(cx, *i, known, av),
+            |known, av| match leaf {
+                Some(i) => measure(cx, i, known, av),
                 None => Size::ZERO,
             },
-        )
+        );
+        if let (true, Some(i)) = (cx.b.baselines, leaf) {
+            out.baselines = if cx.ifc.contains_key(&i) {
+                let lay = lay_lines(cx, i, Some(out.size.width));
+                taffy::Baselines { first: lay.first_base, last: lay.last_base }
+            } else {
+                super::text_baselines(&mut cx.b.boxes[i], cx.b.eng, out.size.width, parent)
+            };
+        }
+        out
     })
     .expect("layout");
 }
