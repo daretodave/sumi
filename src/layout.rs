@@ -1069,6 +1069,7 @@ pub fn build_and_layout(
         }
         let l = *b.tree.layout(b.boxes[i].node).expect("layout");
         let bx = &mut b.boxes[i];
+        bx.exact_w = b.tree.unrounded_layout(bx.node).size.width;
         bx.x = l.location.x;
         bx.y = l.location.y;
         bx.w = l.size.width;

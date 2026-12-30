@@ -254,7 +254,8 @@ both('a full-width button does not let its cell become narrower than its label',
 both('text in columns of a fractional width does not wrap once more than measured', (t, m, render) => {
   const col = 'flex:1;min-width:0';
   for (const text of ['quick fox evening', 'quick <b style="padding:0 1px;font-weight:400;margin:0 -1px">fox</b> evening']) {
-    const png = render(`<div style="display:flex">${`<div style="${col}">${text}<div style="height:20px;background:#ff0000"></div></div>`.repeat(3)}</div>`, { width: 400 });
+    // The box below is transparent, so that nothing hides a line that runs into it.
+    const png = render(`<div style="display:flex">${`<div style="${col}">${text}<div style="height:20px"></div></div>`.repeat(3)}</div>`, { width: 400 });
     let over = 0;
     for (let y = 23; y < 37; y++) for (let x = 0; x < 399; x++) if (px(png, x, y)[0] < 200) over++;
     t.assert.equal(over, 0, 'no text over the box below');
