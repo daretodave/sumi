@@ -72,7 +72,7 @@ test('specificity of :is/:where/:not', (t) => {
 });
 
 test('form pseudo-classes', (t) => {
-  const css = 'input{display:block;width:40px;height:40px;border:0;padding:0;background:blue}input:checked{background:red}';
+  const css = 'input{appearance:none;display:block;width:40px;height:40px;border:0;padding:0;background:blue}input:checked{background:red}';
   is(t, px('<input type="checkbox" checked>', css, 10, 10), RED);
   is(t, px('<input type="checkbox">', css, 10, 10), BLUE);
 });

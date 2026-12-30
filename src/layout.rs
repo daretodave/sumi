@@ -150,6 +150,16 @@ fn lp(l: Len) -> LengthPercentage {
     }
 }
 
+/// Natural width and height of a box that is neither text nor an image but draws itself: a native check box or radio button.
+#[cfg(feature = "forms")]
+fn natural_size(s: &Style) -> Option<f32> {
+    s.native.map(|n| n.size)
+}
+#[cfg(not(feature = "forms"))]
+fn natural_size(_: &Style) -> Option<f32> {
+    None
+}
+
 fn is_blank(t: &str) -> bool {
     t.chars().all(|c| matches!(c, ' ' | '\t' | '\n' | '\r' | '\u{c}'))
 }
@@ -384,13 +394,22 @@ impl<'a> Builder<'a> {
 
     fn make_box(&mut self, style: Rc<Style>, kind: BoxKind, children: Vec<usize>, tag: &str, ratio: Option<f32>) -> usize {
         let idx = self.boxes.len();
-        let ts = to_taffy(&style, ratio);
+        let mut ts = to_taffy(&style, ratio);
+        let natural = natural_size(&style);
+        if let Some(size) = natural {
+            ts.item_is_replaced = true;
+            if !children.is_empty() {
+                // ::before or ::after: content of its own, which the natural size does not depend on
+                ts.size.width = if style.width == Len::Auto { Dimension::length(size) } else { ts.size.width };
+                ts.size.height = if style.height == Len::Auto { Dimension::length(size) } else { ts.size.height };
+            }
+        }
         let node = match &kind {
             BoxKind::Container if !children.is_empty() => {
                 let nodes: Vec<TNode> = children.iter().map(|&c| self.boxes[c].node).collect();
                 self.tree.new_with_children(ts, &nodes).expect("taffy node")
             }
-            BoxKind::Container => self.tree.new_leaf(ts).expect("taffy node"),
+            BoxKind::Container if natural.is_none() => self.tree.new_leaf(ts).expect("taffy node"),
             _ => self.tree.new_leaf_with_context(ts, idx).expect("taffy node"),
         };
         self.boxes.push(LBox {
@@ -842,7 +861,10 @@ fn measure_box(b: &mut LBox, eng: &mut TextEngine, known: Size<Option<f32>>, ava
                 }
             }
         }
-        BoxKind::Container | BoxKind::Lines(_) => Size::ZERO,
+        BoxKind::Container | BoxKind::Lines(_) => {
+            let size = natural_size(&b.style).unwrap_or(0.0);
+            Size { width: known.width.unwrap_or(size), height: known.height.unwrap_or(size) }
+        }
     }
 }
 

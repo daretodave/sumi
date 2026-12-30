@@ -321,6 +321,10 @@ impl Painter<'_> {
             } else {
                 self.paint_background(&style, w, h, border, &radii, target, ts, box_clip, layer_origin);
             }
+            #[cfg(feature = "forms")]
+            if let Some(n) = &style.native {
+                crate::forms::paint(n, w, h, target, ts, clip); // forms: native check boxes and radio buttons
+            }
             self.paint_inset_shadows(&style, w, h, border, &radii, target, ts, box_clip);
             self.paint_border(&style, w, h, border, &radii, target, ts, clip);
         }

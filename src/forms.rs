@@ -4,12 +4,16 @@
 //! slider thumb, ...). The control keeps its own tag, so author selectors (`input[type=text]`, `:checked`, ...) still
 //! match it. A small UA rule set (`ua_decls`, applied below author rules like any user-agent style) gives the controls
 //! the look of Chrome's default light theme. Author `border` / `background` (or `appearance:none`) switch a control
-//! to its "styled" box, the way browsers drop the native painting.
+//! to its "styled" box, the way browsers drop the native painting. Check boxes and radio buttons are the exception, in
+//! browsers too: they keep their native look whatever the CSS says, and are painted as one picture (`Native`).
 
-use crate::css::{parse_declarations, Declaration, Stylesheet};
+use crate::css::{parse_color, parse_declarations, Declaration, Len, Rgba, Stylesheet};
 use crate::html::{Dom, Node, NodeId, NodeKind};
+use crate::paint::{rect_path, rrect_path, solid};
 use crate::selectors::matches_selector;
+use crate::style::Style;
 use std::collections::HashMap;
+use tiny_skia::{FillRule, Mask, PathBuilder, Pixmap, Stroke, Transform};
 
 const ACC: &str = "var(--sumi-accent,#0075ff)";
 const FONT: &str = "font-size:13.3333px;font-weight:400;font-style:normal;line-height:normal;letter-spacing:normal;text-transform:none;text-indent:0;word-spacing:normal;text-shadow:none;text-decoration:none;color:#000;white-space:normal;text-align:left;";
@@ -22,25 +26,27 @@ pub fn prepare_css(css: &str) -> String {
         ("::placeholder", ">sumi-ph"),
         ("::file-selector-button", ">sumi-fb"),
         ("::-webkit-file-upload-button", ">sumi-fb"),
-        ("::-webkit-slider-runnable-track", ">sumi-track"),
-        ("::-moz-range-track", ">sumi-track"),
+        ("::-webkit-slider-runnable-track", ">sumi-rail>sumi-track"),
+        ("::-moz-range-track", ">sumi-rail>sumi-track"),
         ("::-webkit-slider-thumb", ">sumi-trav>sumi-thumb"),
         ("::-moz-range-thumb", ">sumi-trav>sumi-thumb"),
         ("::-webkit-progress-bar", ">sumi-pbar"),
         ("::-webkit-progress-value", ">sumi-pbar>sumi-pval"),
         ("::-moz-progress-bar", ">sumi-pbar>sumi-pval"),
         ("::-webkit-meter-bar", ">sumi-pbar"),
-        ("::-webkit-meter-optimum-value", ">sumi-pbar>sumi-pval"),
-        ("::-webkit-meter-suboptimum-value", ">sumi-pbar>sumi-pval"),
-        ("::-webkit-meter-even-less-good-value", ">sumi-pbar>sumi-pval"),
+        ("::-webkit-meter-optimum-value", ">sumi-pbar>sumi-pval[data-m=\"0\"]"),
+        ("::-webkit-meter-suboptimum-value", ">sumi-pbar>sumi-pval[data-m=\"1\"]"),
+        ("::-webkit-meter-even-less-good-value", ">sumi-pbar>sumi-pval[data-m=\"2\"]"),
     ];
     if !css.contains("::") {
         return css.to_string();
     }
     let mut out = css.to_string();
     for (from, to) in MAP {
-        if out.contains(from) {
-            out = out.replace(from, to);
+        while let Some(at) = out.find(from) {
+            // `.form ::placeholder` means any element below .form
+            let bare = out[..at].ends_with(|c: char| c.is_whitespace() || matches!(c, ',' | '{' | '}' | '(' | '>' | '+' | '~')) || at == 0;
+            out.replace_range(at..at + from.len(), &format!("{}{to}", if bare { "*" } else { "" }));
         }
     }
     out
@@ -170,7 +176,7 @@ pub fn expand(dom: &mut Dom, sheet: &Stylesheet, standards: bool) {
             }
         }
         match tag.as_str() {
-            "input" => expand_input(dom, id, none),
+            "input" => expand_input(dom, id),
             "textarea" => expand_textarea(dom, id),
             "select" => expand_select(dom, id, none),
             "button" => expand_button(dom, id, &d),
@@ -191,28 +197,14 @@ fn clear_children(dom: &mut Dom, id: NodeId) {
     dom.nodes[id].children.clear();
 }
 
-fn expand_input(dom: &mut Dom, id: NodeId, none: bool) {
+fn expand_input(dom: &mut Dom, id: NodeId) {
     let ty = input_type(dom, id);
     let value = attr(dom, id, "value");
     let disabled = has(dom, id, "disabled");
     clear_children(dom, id);
     match ty.as_str() {
         "hidden" => set_attr(dom, id, "data-sumi-f", "hidden"),
-        "checkbox" => {
-            set_attr(dom, id, "data-sumi-f", "checkbox");
-            let checked = has(dom, id, "checked");
-            let ind = has(dom, id, "indeterminate");
-            if !none && (checked || ind) {
-                if ind {
-                    mk(dom, id, "sumi-mark", "left:2px;top:4.5px;width:7px;height:2px;border:0;background:#fff;transform:none");
-                } else {
-                    mk(dom, id, "sumi-mark", "");
-                }
-            }
-        }
-        "radio" => {
-            set_attr(dom, id, "data-sumi-f", "radio");
-        }
+        "checkbox" | "radio" => set_attr(dom, id, "data-sumi-f", &ty),
         "range" => {
             set_attr(dom, id, "data-sumi-f", "range");
             let min = num(attr(dom, id, "min")).unwrap_or(0.0);
@@ -226,11 +218,13 @@ fn expand_input(dom: &mut Dom, id: NodeId, none: bool) {
             let p = if max > min { (v - min) / (max - min) * 100.0 } else { 0.0 };
             let off = if disabled { "#bfbfbf" } else { "#efefef" };
             let fill = if disabled { "#9b9b9b" } else { ACC };
-            let tr = mk(dom, id, "sumi-track", &format!("background:linear-gradient(90deg,{fill} 0,{fill} {p}%,{off} {p}%,{off} 100%);background-origin:border-box", p = fmt(p)));
-            let _ = tr;
+            let native = !has(dom, id, "data-sumi-n");
+            let rail = mk(dom, id, "sumi-rail", "");
+            let track = if native { format!("background:linear-gradient(90deg,{fill} 0,{fill} {p}%,{off} {p}%,{off} 100%);background-origin:border-box", p = fmt(p)) } else { String::new() };
+            mk(dom, rail, "sumi-track", &track);
             let trav = mk(dom, id, "sumi-trav", "");
             let thumb_bg = if disabled { "background:#9b9b9b" } else { "" };
-            mk(dom, trav, "sumi-thumb", &format!("left:{}%;{}", fmt(p), thumb_bg));
+            mk(dom, trav, "sumi-thumb", &format!("--sumi-p:{p}%;--sumi-q:-{p}%;{thumb_bg}", p = fmt(p)));
         }
         "color" => {
             set_attr(dom, id, "data-sumi-f", "color");
@@ -469,15 +463,9 @@ fn expand_meter(dom: &mut Dom, id: NodeId) {
     // Region of the optimum, then the region of the value (spec: optimum / suboptimal / even less good).
     let region = |x: f32| if x < low { 0 } else if x > high { 2 } else { 1 };
     let (ro, rv) = (region(opt), region(v));
-    let color = if ro == rv {
-        "#107c10"
-    } else if (ro as i32 - rv as i32).abs() == 1 {
-        "#ffb900"
-    } else {
-        "#d83b01"
-    };
     let bar = mk(dom, id, "sumi-pbar", "");
-    mk(dom, bar, "sumi-pval", &format!("width:{}%;background:{}", fmt(p), color));
+    let value = mk(dom, bar, "sumi-pval", &format!("width:{}%", fmt(p)));
+    set_attr(dom, value, "data-m", &(ro as i32 - rv as i32).abs().to_string());
 }
 
 fn expand_details(dom: &mut Dom, id: NodeId) {
@@ -708,32 +696,10 @@ fn root_css(dom: &Dom, id: NodeId, tag: &str) -> String {
             }
         }
         "checkbox" | "radio" => {
-            let radio = kind == "radio";
-            let checked = dom.attr(id, "checked").is_some();
-            s.push_str(&format!(
-                "display:inline-block;box-sizing:border-box;width:13px;height:13px;position:relative;{}padding:0;{}",
-                if radio { "margin:3px 3px 0 5px;" } else { "margin:3px 3px 3px 4px;" },
-                fs
-            ));
-            if radio {
+            let margin = if kind == "radio" { "3px 3px 0 5px" } else { "3px 3px 3px 4px" };
+            s.push_str(&format!("display:inline-block;box-sizing:border-box;margin:{margin};padding:0;{fs}"));
+            if kind == "radio" && !none {
                 s.push_str("border-radius:50%;");
-            }
-            if !none && !styled {
-                let accent = if disabled { "#9b9b9b" } else { ACC };
-                if radio {
-                    if checked {
-                        s.push_str(&format!("border:1px solid {accent};background:radial-gradient(circle at 50% 50%,{accent} 0,{accent} 3px,#fff 3.6px,#fff 100%);"));
-                    } else {
-                        s.push_str(&format!("border:1px solid {border_c};background-color:#fff;"));
-                    }
-                } else {
-                    s.push_str("border-radius:2px;");
-                    if checked || dom.attr(id, "indeterminate").is_some() {
-                        s.push_str(&format!("border:1px solid {accent};background-color:{accent};"));
-                    } else {
-                        s.push_str(&format!("border:1px solid {border_c};background-color:#fff;"));
-                    }
-                }
             }
         }
         "range" => {
@@ -751,14 +717,13 @@ fn root_css(dom: &Dom, id: NodeId, tag: &str) -> String {
         }
         "progress" => {
             s.push_str(&format!(
-                "display:inline-block;box-sizing:border-box;width:160px;height:16px;margin:0;vertical-align:-0.2em;{}",
+                "display:inline-block;box-sizing:border-box;position:relative;width:10em;height:1em;margin:0;vertical-align:-0.2em;{}",
                 fs
             ));
-            s.push_str("font-size:16px;");
         }
         "meter" => {
             s.push_str(&format!(
-                "display:inline-block;box-sizing:border-box;width:80px;height:16px;margin:0;vertical-align:-0.2em;{}",
+                "display:inline-block;box-sizing:border-box;position:relative;width:5em;height:1em;margin:0;vertical-align:-0.2em;{}",
                 fs
             ));
         }
@@ -812,15 +777,16 @@ fn part_css(dom: &Dom, id: NodeId, tag: &str) -> String {
         "sumi-sz" => "display:block;visibility:hidden;margin:0 !important;padding:0 !important".into(),
         "sumi-sl" => "display:block;margin:0 !important;padding:0 !important;white-space:pre".into(),
         "sumi-icon" => "display:block;flex:none;width:13px;height:13px;margin:0 0 0 24px !important;padding:0 !important;box-sizing:border-box !important;border:2px solid #444;border-top-width:4px;border-radius:2px".into(),
-        "sumi-mark" => {
-            "display:block;position:absolute;left:3.2px;top:0.4px;width:3.2px;height:7px;box-sizing:border-box !important;margin:0 !important;padding:0 !important;border:solid #fff;border-width:0 2px 2px 0;transform:rotate(45deg)".into()
+        // Two layers over the slider, so that a track and a thumb of any height stand in the middle.
+        "sumi-rail" | "sumi-trav" => "display:flex;align-items:center;position:absolute;left:0;right:0;top:0;bottom:0;margin:0 !important;padding:0 !important".into(),
+        "sumi-track" => {
+            let native = root.and_then(|r| dom.nodes[r].parent).is_some_and(|r| dom.attr(r, "data-sumi-n").is_none());
+            let look = if native { "height:8px;border-radius:4px;border:1px solid rgba(0,0,0,0.26);background:#efefef" } else { "height:16px" };
+            format!("display:block;flex:1 1 auto;min-width:0;margin:0 !important;padding:0 !important;box-sizing:border-box !important;{look}")
         }
-        "sumi-track" => format!(
-            "display:block;position:absolute;left:0;right:0;top:4px;height:8px;border-radius:4px;border:1px solid rgba(0,0,0,0.26);{}",
-            "background:#efefef;margin:0 !important;padding:0 !important;box-sizing:border-box !important"
+        "sumi-thumb" => format!(
+            "display:block;flex:none;position:relative;left:var(--sumi-p);transform:translateX(var(--sumi-q));width:15px;height:15px;border-radius:50%;background:{ACC};margin:0 !important;padding:0 !important;box-sizing:border-box !important"
         ),
-        "sumi-trav" => "display:block;position:absolute;left:0;right:15px;top:0;height:16px;margin:0 !important;padding:0 !important".into(),
-        "sumi-thumb" => format!("display:block;position:absolute;top:0.5px;width:15px;height:15px;border-radius:50%;background:{ACC};margin:0 !important;padding:0 !important;box-sizing:border-box !important"),
         "sumi-swatch" => "display:block;flex:1;align-self:stretch;border:1px solid #777;margin:0 !important;padding:0 !important;box-sizing:border-box !important".into(),
         "sumi-fb" => format!(
             "display:block;background-color:#efefef;border:1px solid #767676;border-radius:3px;padding:1.5px 6px !important;margin:0 4px 0 0 !important;box-sizing:border-box !important;{FONT}"
@@ -833,15 +799,27 @@ fn part_css(dom: &Dom, id: NodeId, tag: &str) -> String {
         "sumi-opt" => "display:block;height:17px;flex:none;padding:0 2px 1px 2px !important;margin:0 !important;white-space:pre;box-sizing:border-box !important".into(),
         "sumi-opt-sel" => "display:block;height:17px;flex:none;padding:0 2px 1px 2px !important;margin:0 !important;white-space:pre;background-color:#cecece;box-sizing:border-box !important".into(),
         "sumi-og" => "display:block;height:17px;flex:none;font-weight:700;padding:0 2px 1px 2px !important;margin:0 !important;white-space:pre;box-sizing:border-box !important".into(),
-        "sumi-pbar" => {
-            let meter = root.is_some_and(|r| dom.attr(r, "data-sumi-f") == Some("meter"));
-            let bc = if meter { "#cbcbcb" } else { "#b2b2b2" };
-            format!("display:block;width:100%;height:8px;border:1px solid {bc};background:#efefef;border-radius:4px;overflow:hidden;margin:4px 0 0 0 !important;padding:0 !important;box-sizing:border-box !important")
-        }
-        "sumi-pval" => {
-            let meter = root.is_some_and(|r| dom.attr(r, "data-sumi-f") == Some("meter"));
-            let bg = if meter { "#107c10" } else { ACC };
-            format!("display:block;height:100%;background:{bg};margin:0 !important;padding:0 !important;box-sizing:border-box !important")
+        "sumi-pbar" | "sumi-pval" => {
+            // In the native look the bar takes the middle half of the box. A styled one fills it, with the plain colors of the
+            // browsers' style sheet until the author sets others.
+            let bar = tag == "sumi-pbar";
+            let control = if bar { root } else { root.and_then(|r| dom.nodes[r].parent) };
+            let flag = |n: &str| control.and_then(|c| dom.attr(c, n));
+            let (styled, meter) = (flag("data-sumi-s").is_some(), flag("data-sumi-f") == Some("meter"));
+            let level = dom.attr(id, "data-m").and_then(|m| m.parse::<usize>().ok()).unwrap_or(0).min(2);
+            let look = match (bar, styled, meter) {
+                (true, false, _) => format!("position:absolute;left:0;right:0;top:25%;height:50%;border:1px solid {};background:#efefef;border-radius:40px;overflow:hidden;", if meter { "#cbcbcb" } else { "#b2b2b2" }),
+                (true, true, false) => "width:100%;height:100%;background:#808080;".into(),
+                (true, true, true) => "width:100%;height:100%;background:linear-gradient(#ddd,#eee 20%,#ccc 45%,#ccc 55%,#ddd);".into(),
+                (false, false, false) => format!("height:100%;background:{ACC};"),
+                (false, true, false) => "height:100%;background:#008000;".into(),
+                (false, false, true) => format!("height:100%;background:{};", ["#107c10", "#ffb900", "#d83b01"][level]),
+                (false, true, true) => {
+                    let [a, b, c] = [["#ad7", "#cea", "#7a3"], ["#fe7", "#ffc", "#db3"], ["#f77", "#fcc", "#d44"]][level];
+                    format!("height:100%;background:linear-gradient({a},{b} 20%,{c} 45%,{c} 55%,{a});")
+                }
+            };
+            format!("display:block;{look}margin:0 !important;padding:0 !important;box-sizing:border-box !important")
         }
         "sumi-tri" => {
             let open = dom.attr(id, "data-open").is_some_and(|v| !v.is_empty());
@@ -858,5 +836,128 @@ fn part_css(dom: &Dom, id: NodeId, tag: &str) -> String {
         "sumi-fl" => "display:block;width:14px;flex:none;height:0;margin:0 !important;padding:0 !important;box-sizing:border-box !important".into(),
         "sumi-fr" => "display:block;flex:1;height:0;margin:0 !important;padding:0 !important;box-sizing:border-box !important".into(),
         _ => String::new(),
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Native check boxes and radio buttons
+// ---------------------------------------------------------------------------------------------
+
+/// The native look of a check box or radio button: one picture with a natural size, like an image. It is painted into the
+/// middle of the box that the author's CSS makes. Padding, border and background of that box do not apply.
+#[derive(Clone, Copy, Debug)]
+pub struct Native {
+    radio: bool,
+    checked: bool,
+    /// `indeterminate`: a dash instead of the check mark.
+    mixed: bool,
+    disabled: bool,
+    accent: Rgba,
+    /// Natural width and height.
+    pub size: f32,
+}
+
+/// Last step of the cascade: controls whose native look the author's CSS cannot change.
+pub fn finish(s: &mut Style, dom: &Dom, id: NodeId) {
+    let kind = dom.attr(id, "data-sumi-f").unwrap_or("");
+    if !matches!(kind, "checkbox" | "radio" | "range") || has(dom, id, "data-sumi-n") {
+        return;
+    }
+    s.background_color = Rgba::TRANSPARENT;
+    s.bg_images.clear();
+    s.border_color = [Rgba::TRANSPARENT; 4];
+    if kind == "range" {
+        return; // its track and thumb are elements of their own
+    }
+    s.padding = [Len::Px(0.0); 4];
+    s.border_width = [0.0; 4];
+    let accent = s.custom.get("--sumi-accent").and_then(|v| parse_color(v, s.color)).unwrap_or(rgb(0x0075ff, 1.0));
+    let over_white = |v: f32| v * accent.a + 1.0 - accent.a;
+    #[cfg(feature = "css-extra")]
+    let zoom = crate::cssx::zoom_of(id);
+    #[cfg(not(feature = "css-extra"))]
+    let zoom = 1.0;
+    s.native = Some(Native {
+        radio: kind == "radio",
+        checked: has(dom, id, "checked"),
+        mixed: kind == "checkbox" && has(dom, id, "indeterminate"),
+        disabled: has(dom, id, "disabled"),
+        accent: Rgba { r: over_white(accent.r), g: over_white(accent.g), b: over_white(accent.b), a: 1.0 },
+        size: 13.0 * zoom,
+    });
+}
+
+fn rgb(v: u32, a: f32) -> Rgba {
+    let part = |shift: u32| ((v >> shift) & 255) as f32 / 255.0;
+    Rgba { r: part(16), g: part(8), b: part(0), a }
+}
+
+/// WCAG contrast ratio of two opaque colors.
+fn contrast(a: Rgba, b: Rgba) -> f32 {
+    let linear = |v: f32| if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
+    let lum = |c: Rgba| 0.2126 * linear(c.r) + 0.7152 * linear(c.g) + 0.0722 * linear(c.b) + 0.05;
+    let (a, b) = (lum(a), lum(b));
+    a.max(b) / a.min(b)
+}
+
+/// Paints the control into a box of `w` x `h`: the largest square that fits, centered. The outline is 1px at any size, the
+/// mark grows with the square. Geometry and colors are Chrome's.
+pub fn paint(n: &Native, w: f32, h: f32, target: &mut Pixmap, ts: Transform, clip: Option<&Mask>) {
+    let mut side = w.min(h);
+    let (mut x, mut y) = ((w - side) / 2.0, (h - side) / 2.0);
+    if ts.kx == 0.0 && ts.ky == 0.0 && ts.sx > 0.0 && ts.sx == ts.sy {
+        // Whole device pixels keep the outline sharp.
+        x = ((x * ts.sx + ts.tx).round() - ts.tx) / ts.sx;
+        y = ((y * ts.sy + ts.ty).round() - ts.ty) / ts.sy;
+        side = (side * ts.sx).round() / ts.sx;
+    }
+    let on = n.checked || n.mixed;
+    let (white, dark) = (rgb(0xffffff, 1.0), rgb(0x3b3b3b, 1.0));
+    // On a light accent color a white mark could not be seen.
+    let flip = on && contrast(white, n.accent) < 3.0 && contrast(dark, n.accent) > contrast(white, n.accent);
+    let (paper, ink, mark) = match n.disabled {
+        true => (rgb(0xf5f5f5, 0.682), rgb(0x767676, 0.302), rgb(0xffffff, 0.6)),
+        false => {
+            let paper = if flip { dark } else { white };
+            (paper, if on { n.accent } else { rgb(0x767676, 1.0) }, paper)
+        }
+    };
+    let radius = if n.radio { side / 2.0 } else { 2.0 };
+    // A rounded rectangle inside the square, `dx` and `dy` away from its edges.
+    let shape = |dx: f32, dy: f32| {
+        let (w, h) = (side - 2.0 * dx, side - 2.0 * dy);
+        rrect_path(x + dx, y + dy, w, h, &[(radius.min(w / 2.0).min(h / 2.0), radius.min(w / 2.0).min(h / 2.0)); 4])
+    };
+    let mut fill = |path: Option<tiny_skia::Path>, c: Rgba| {
+        if let Some(p) = path {
+            target.fill_path(&p, &solid(c), FillRule::Winding, ts, clip);
+        }
+    };
+    if side <= 2.0 {
+        return fill(rect_path(x, y, side, side), ink);
+    }
+    fill(shape(0.2, 0.2), paper);
+    if on && !n.radio {
+        fill(shape(0.0, 0.0), ink);
+    }
+    if on && n.radio {
+        fill(shape(0.2 * side, 0.2 * side), ink);
+    }
+    if n.mixed {
+        fill(shape(side * 2.0 / 13.0, side * 5.0 / 13.0), mark);
+    }
+    let mut stroke = |path: Option<tiny_skia::Path>, width: f32, c: Rgba| {
+        if let Some(p) = path {
+            target.stroke_path(&p, &solid(c), &Stroke { width, ..Stroke::default() }, ts, clip);
+        }
+    };
+    if n.radio || !on {
+        stroke(shape(0.5, 0.5), 1.0, ink);
+    } else if !n.mixed {
+        let mut check = PathBuilder::new();
+        check.move_to(x + 0.2 * side, y + 0.5 * side);
+        check.line_to(x + 0.4 * side, y + 0.7 * side);
+        check.line_to(x + 0.8 * side, y + 0.2 * side);
+        stroke(check.finish(), 0.16 * side, mark);
     }
 }

@@ -20,6 +20,9 @@ One thing to know: as in browsers, `width` and `height` do nothing on `display: 
 - Indentation in `<pre>` was lost in the default mode.
 - `standards: true` took exponential time on nested inline elements (22 nested `<b>` took 3 seconds), and a few thousand unclosed tags could crash the process. Nesting is now capped at 512 levels, like in Chrome.
 - Full tier: a crash with `columns` in a table cell and with a float beside a table; `vertical-align: middle` moved the text inside table cells and badges.
+- Full tier: check boxes and radio buttons keep their native look when CSS gives every `input` a border, background or padding (they used to turn into empty boxes). The mark grows with the box, `width: auto` is 13px, a light `accent-color` gets a dark mark, and only `appearance: none` makes a plain box, as in browsers.
+- Full tier: progress bars, meters and sliders can be styled the usual way (`appearance: none` with `::-webkit-progress-bar`, `::-webkit-slider-thumb` and friends). They used to stay thin and off-center. `.form ::placeholder` now matches too.
+- A check box beside a long label in a flex row was squeezed to a sliver. In `standards: true` the same happened to any `inline-block` in a flex row.
 
 **What looks different after upgrading**
 
@@ -27,7 +30,8 @@ Plain text, flexbox and grid render byte for byte as in 0.2.2. These do not:
 
 - `inline-block`, `inline-flex`, `inline-grid` children and form controls are no longer stacked. If you relied on that, use `display: block` or put them in a flex column.
 - `padding`, `margin`, `border` and `vertical-align` on inline elements now take effect, `<sub>` and `<sup>` leave the baseline, and an absolutely positioned child no longer splits the text around it.
-- Everything listed under Fixed.
+- A background, border or padding on a check box or radio button without `appearance: none` is no longer drawn (full tier).
+- Everything else listed under Fixed.
 
 ---
 ## Sumi 0.2.2

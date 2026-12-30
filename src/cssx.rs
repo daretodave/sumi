@@ -822,6 +822,12 @@ fn parse_zoom(v: &str) -> Option<f32> {
     .filter(|z| *z > 0.0)
 }
 
+/// The zoom factor in effect on an element.
+#[cfg(feature = "forms")]
+pub fn zoom_of(id: usize) -> f32 {
+    ZOOM.with(|z| z.borrow().get(&id).copied()).unwrap_or(1.0)
+}
+
 /// Applies `zoom` (own and inherited) to absolute lengths of one element's declarations.
 pub fn apply_zoom(list: &mut Vec<(String, String)>, dom: &crate::html::Dom, id: usize) {
     let parent_z = dom.nodes[id].parent.and_then(|p| ZOOM.with(|z| z.borrow().get(&p).copied())).unwrap_or(1.0);

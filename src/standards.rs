@@ -603,7 +603,8 @@ impl<'a> Sd<'a> {
         }
     }
 
-    fn element(&mut self, id: NodeId, _blockified: bool) -> Option<usize> {
+    /// `item`: the element is a flex or grid item.
+    fn element(&mut self, id: NodeId, item: bool) -> Option<usize> {
         #[cfg(feature = "table")]
         if let Some(i) = table_std::element(self, id) {
             return Some(i); // table:
@@ -633,7 +634,8 @@ impl<'a> Sd<'a> {
                 if mc {
                     crate::multicol::bind(i);
                 }
-                let bfc = matches!(sd, SD::FlowRoot | SD::InlineBlock);
+                // (Items are formatting contexts anyway, and a clipping box could be squeezed below its content.)
+                let bfc = !item && matches!(sd, SD::FlowRoot | SD::InlineBlock);
                 self.patch(i, |t| {
                     t.display = taffy::Display::Block;
                     if bfc {

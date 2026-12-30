@@ -169,6 +169,12 @@ test('indentation in <pre> survives', (t) => {
   t.assert.ok(left('<pre>        x</pre>') > left('<pre>x</pre>') + 25);
 });
 
+test('standards mode: inline-block items of a flex row keep the width of their text', (t) => {
+  const items = (display) => find(box(`<div style="display:flex;width:60px"><span style="display:${display}">Unbreakable</span><span style="display:${display}">Alsolong</span></div>`, { standards: true }), (n) => n.tag === 'span').map((n) => n.width);
+  t.assert.deepEqual(items('inline-block'), items('block'));
+  t.assert.ok(items('inline-block')[0] > 60, 'wider than its share of the row');
+});
+
 test('in the default mode a child that asks to be placed as a flex item still is one', (t) => {
   const tree = sumi.layout('<main><span style="display:inline-block;width:40px;height:10px;align-self:center"></span><b style="display:inline-flex;width:40px;margin-left:auto">x</b></main>', { width: 200, height: 80 });
   t.assert.equal(byTag(tree, 'span').x, 80);

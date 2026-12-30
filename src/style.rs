@@ -238,6 +238,9 @@ pub struct Style {
     /// css-extra: overflow-clip-margin.
     #[cfg(feature = "css-extra")]
     pub cssx: Option<Rc<crate::cssx::CssxStyle>>,
+    /// forms: the box is a check box or radio button in its native look.
+    #[cfg(feature = "forms")]
+    pub native: Option<crate::forms::Native>,
 }
 
 impl Default for Style {
@@ -323,6 +326,8 @@ impl Default for Style {
             tx2: None,
             #[cfg(feature = "css-extra")]
             cssx: None,
+            #[cfg(feature = "forms")]
+            native: None,
         }
     }
 }
@@ -573,6 +578,8 @@ fn compute_element(cx: &StyleCtx, id: NodeId, parent: &Style) -> Style {
     crate::borders::finish(&mut style); // borders: late-bound currentcolor
     #[cfg(feature = "table")]
     crate::layout::table::finish(&mut style, &resolved, &lctx); // table: display type + table properties
+    #[cfg(feature = "forms")]
+    crate::forms::finish(&mut style, dom, id); // forms: native check boxes and radio buttons
     style
 }
 
