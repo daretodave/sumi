@@ -94,6 +94,10 @@ const BLOCK_CLOSES_P: &[&str] = &[
     "main", "nav", "aside", "blockquote", "figure", "pre", "table", "hr",
 ];
 
+/// Deepest nesting of elements. Like in Chrome, whatever is nested deeper becomes a sibling at this depth; without a limit a
+/// few thousand open tags would exhaust the stack of every later pass.
+const MAX_DEPTH: usize = 512;
+
 pub fn parse(input: &str) -> Dom {
     let mut dom = Dom { nodes: vec![Node { kind: NodeKind::Document, parent: None, children: vec![] }] };
     let mut stack: Vec<NodeId> = vec![0];
@@ -209,7 +213,9 @@ pub fn parse(input: &str) -> Dom {
                 text_start = i;
                 continue;
             }
-            stack.push(id);
+            if stack.len() < MAX_DEPTH {
+                stack.push(id);
+            }
             continue;
         }
         i += 1;
@@ -404,6 +410,18 @@ mod tests {
         let d = parse("<ul><li>a<li>b</ul>");
         let ul = d.nodes[0].children[0];
         assert_eq!(d.nodes[ul].children.len(), 2);
+    }
+
+    #[test]
+    fn nesting_is_capped() {
+        let d = parse(&("<div>".repeat(5000) + "x"));
+        let mut depth = 0;
+        let mut at = 0;
+        while let Some(&c) = d.nodes[at].children.last() {
+            (at, depth) = (c, depth + 1);
+        }
+        assert!(depth <= MAX_DEPTH + 1, "{depth}");
+        assert_eq!(d.text_content(0), "x");
     }
 
     #[test]

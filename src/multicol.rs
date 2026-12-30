@@ -466,11 +466,11 @@ impl Walk<'_> {
         let orph = m.and_then(|m| m.orphans).unwrap_or(orph);
         let wid = m.and_then(|m| m.widows).unwrap_or(wid);
         match &b.kind {
-            BoxKind::Text(tb) => {
+            BoxKind::Text(_) | BoxKind::Lines(_) => {
                 // lines as (start, end) in the box's own coordinates
                 let mut lines: Vec<(f32, f32)> = vec![];
                 if !b.children.is_empty() {
-                    // standards mode: the line pieces are child boxes
+                    // line boxes: the pieces are child boxes
                     let mut iv: Vec<(f32, f32, f32)> = b.children.iter().map(|&c| (self.boxes[c].y, self.boxes[c].y + self.boxes[c].h, self.boxes[c].h)).collect();
                     iv.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
                     for (s, e, h) in iv {
@@ -479,7 +479,7 @@ impl Walk<'_> {
                             _ => lines.push((s, e)),
                         }
                     }
-                } else {
+                } else if let BoxKind::Text(tb) = &b.kind {
                     let off = b.border[0] + b.padding[0];
                     for l in tb.lines() {
                         lines.push((off + l.top, off + l.top + l.height));
@@ -615,6 +615,7 @@ fn clone_band(boxes: &mut Vec<LBox>, i: usize, lo: f32, hi: f32) -> usize {
     let kind = match &b.kind {
         BoxKind::Container => BoxKind::Container,
         BoxKind::Text(t) => BoxKind::Text(t.clone()),
+        BoxKind::Lines(t) => BoxKind::Lines(t.clone()),
         BoxKind::Image(d) => BoxKind::Image(d.clone()),
         BoxKind::Svg(s) => BoxKind::Svg(s.clone()),
     };

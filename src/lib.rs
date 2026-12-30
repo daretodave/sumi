@@ -142,12 +142,13 @@ fn build(html_src: &str, opts: &Options, eng: &mut text::TextEngine) -> layout::
     svg::set_outer_sheet(&dom, &sheet); // svg: page CSS applies to inline <svg> descendants
     let root_style = style::Style { font_family: Rc::new(vec![eng.default_family.clone()]), ..style::Style::default() };
     let cx = style::StyleCtx { dom: &dom, sheet: &sheet, vw: opts.width, vh: opts.height.unwrap_or(630.0), root_style: root_style.clone() };
-    let styles = style::compute_all(&cx);
+    let mut styles = style::compute_all(&cx);
     let bo = layout::BuildOptions {
         width: opts.width,
         height: opts.height,
         background: opts.background.as_deref().and_then(|b| css::parse_color(b, css::Rgba::BLACK)).or_else(|| pseudo::canvas_background(&dom, &styles)),
     };
+    layout::split_inlines(&mut dom, &mut styles);
     layout::build_and_layout(&dom, &styles, &root_style, eng, &bo)
 }
 

@@ -5,10 +5,12 @@ use crate::layout::table::{self, Host, Run, TDisp};
 
 impl Host for Sd<'_> {
     fn begin(&mut self) -> (TaffyTree<usize>, usize) {
+        self.b.own.push(false);
         self.members.push(vec![]);
         (std::mem::replace(&mut self.b.tree, TaffyTree::new()), 0)
     }
     fn end(&mut self, token: (TaffyTree<usize>, usize)) -> (TaffyTree<usize>, Vec<usize>) {
+        self.b.own.pop();
         let own = std::mem::replace(&mut self.b.tree, token.0);
         (own, self.members.pop().unwrap_or_default())
     }
@@ -52,7 +54,11 @@ impl Run for Cx<'_, '_> {
             bx.border = [l.border.top, l.border.right, l.border.bottom, l.border.left];
             bx.padding = [l.padding.top, l.padding.right, l.padding.bottom, l.padding.left];
         }
-        finalize_members(self, members);
+        if self.measuring {
+            settle_members(self, members);
+        } else {
+            finalize_members(self, members);
+        }
     }
     fn lbox(&mut self, i: usize) -> &mut LBox {
         &mut self.b.boxes[i]

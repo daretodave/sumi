@@ -735,14 +735,13 @@ pub fn lang_dir(name: &str, arg: &str, c: &mut crate::css::Compound, spec: &mut 
 }
 
 // ---------------------------------------------------------------------------------------------
-// Per-element style data: overflow-clip-margin, inline-flex shrink-to-fit
+// Per-element style data: overflow-clip-margin
 // ---------------------------------------------------------------------------------------------
 
 #[derive(Clone, Debug, Default)]
 pub struct CssxStyle {
     pub clip: bool,
     pub clip_margin: f32,
-    pub shrink: bool,
 }
 
 /// Property hook (`style::apply`). Returns true when the declaration is fully handled here.
@@ -760,20 +759,8 @@ pub fn apply(s: &mut crate::style::Style, name: &str, v: &str, lctx: &crate::css
             Rc::make_mut(s.cssx.get_or_insert_with(Default::default)).clip_margin = m.max(0.0);
             true
         }
-        "display" => {
-            let t = v.trim().to_ascii_lowercase();
-            let shrink = t == "inline-flex" || t == "inline-grid";
-            if shrink || s.cssx.as_ref().is_some_and(|c| c.shrink) {
-                Rc::make_mut(s.cssx.get_or_insert_with(Default::default)).shrink = shrink;
-            }
-            false
-        }
         _ => false,
     }
-}
-
-pub fn shrinks(s: &crate::style::Style) -> bool {
-    s.cssx.as_ref().is_some_and(|c| c.shrink) && !crate::layout::standards::on()
 }
 
 pub fn clip_margin(s: &crate::style::Style) -> f32 {

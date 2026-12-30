@@ -163,7 +163,9 @@ pub fn expand(dom: &mut Dom, sheet: &Stylesheet, standards: bool) {
                     || last(&pd, "align-items").is_some()
                     || last(&pd, "flex-direction").is_some()
             });
-            if !explicit {
+            // In a line of text a control shrinks to fit by itself.
+            let blocky = last(&d, "display").is_some_and(|v| !v.trim().starts_with("inline")) || d.iter().any(|(n, _)| matches!(n.as_str(), "flex" | "flex-grow"));
+            if !explicit && blocky {
                 set_attr(dom, id, "data-sumi-ss", "1");
             }
         }
@@ -602,6 +604,9 @@ fn decls(s: &str) -> Vec<Declaration> {
 /// User-agent declarations for form controls and their synthetic parts (empty for other elements).
 pub fn ua_decls(dom: &Dom, id: NodeId) -> Vec<Declaration> {
     let Some(tag) = dom.tag(id) else { return vec![] };
+    if tag == "label" {
+        return decls("display:inline"); // beside its control, in the default mode too
+    }
     if tag.starts_with("sumi-") {
         return decls(&part_css(dom, id, tag));
     }
@@ -614,24 +619,11 @@ pub fn ua_decls(dom: &Dom, id: NodeId) -> Vec<Declaration> {
     decls(&root_css(dom, id, tag))
 }
 
-fn inl() -> &'static str {
-    if crate::layout::standards::on() {
-        "inline-flex"
-    } else {
-        "flex"
-    }
-}
-
-fn inl_block() -> &'static str {
-    "inline-block"
-}
-
 fn root_css(dom: &Dom, id: NodeId, tag: &str) -> String {
     let kind = dom.attr(id, "data-sumi-f").unwrap_or("");
     let styled = dom.attr(id, "data-sumi-s").is_some();
     let none = dom.attr(id, "data-sumi-n").is_some();
     let disabled = dom.attr(id, "disabled").is_some();
-    let std = crate::layout::standards::on();
     let mut s = String::new();
     let fs = if dom.attr(id, "data-sumi-ss").is_some() { "align-self:flex-start;" } else { "" };
     let (border_c, bg_off, _txt_dis) = if disabled { ("#d0d0d0", "rgba(239,239,239,0.3)", "#545454") } else { ("#767676", "#efefef", "#000") };
@@ -641,7 +633,7 @@ fn root_css(dom: &Dom, id: NodeId, tag: &str) -> String {
             let size: f32 = dom.attr(id, "data-sumi-size").and_then(|v| v.parse().ok()).unwrap_or(20.0);
             let date = dom.attr(id, "data-sumi-date").is_some();
             s.push_str(FONT);
-            s.push_str(&format!("display:{};align-items:center;box-sizing:content-box;margin:0;background-color:{};{}", inl(), if disabled { "rgba(239,239,239,0.3)" } else { "#fff" }, fs));
+            s.push_str(&format!("display:inline-flex;align-items:center;box-sizing:content-box;margin:0;background-color:{};{}", if disabled { "rgba(239,239,239,0.3)" } else { "#fff" }, fs));
             if !date {
                 s.push_str(&format!("width:{}em;", fmt(size * 0.5475 + 2.78)));
             }
@@ -658,8 +650,7 @@ fn root_css(dom: &Dom, id: NodeId, tag: &str) -> String {
             let cols: f32 = dom.attr(id, "data-sumi-cols").and_then(|v| v.parse().ok()).unwrap_or(20.0);
             s.push_str(FONT);
             s.push_str(&format!(
-                "display:{};box-sizing:content-box;position:relative;margin:0;overflow:hidden;background-color:{};width:calc({}em + 15px);{}",
-                if std { "inline-block" } else { "block" },
+                "display:inline-block;box-sizing:content-box;position:relative;margin:0;overflow:hidden;background-color:{};width:calc({}em + 15px);{}",
                 if disabled { "rgba(239,239,239,0.3)" } else { "#fff" },
                 fmt(cols * 0.5475),
                 fs
@@ -676,8 +667,7 @@ fn root_css(dom: &Dom, id: NodeId, tag: &str) -> String {
         "button" | "inputbtn" => {
             s.push_str(FONT);
             s.push_str(&format!(
-                "display:{};align-items:center;justify-content:center;box-sizing:border-box;margin:0;text-align:center;background-color:{};color:{};{}",
-                inl(),
+                "display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;margin:0;text-align:center;background-color:{};color:{};{}",
                 bg_off,
                 if disabled { "rgba(16,16,16,0.3)" } else { "#000" },
                 fs
@@ -701,7 +691,7 @@ fn root_css(dom: &Dom, id: NodeId, tag: &str) -> String {
             s.push_str(&format!("box-sizing:border-box;margin:0;background-color:{};color:{};{}", if disabled { "rgba(239,239,239,0.3)" } else { "#fff" }, if disabled { "rgba(16,16,16,0.3)" } else { "#000" }, fs));
             match list {
                 None => {
-                    s.push_str(&format!("display:{};align-items:center;", inl()));
+                    s.push_str("display:inline-flex;align-items:center;");
                     s.push_str(&format!("border:1px solid {border_c};padding:1px 4px;"));
                     if !styled {
                         s.push_str("border-radius:2px;");
@@ -711,7 +701,7 @@ fn root_css(dom: &Dom, id: NodeId, tag: &str) -> String {
                     }
                 }
                 Some(n) => {
-                    s.push_str(&format!("display:{};flex-direction:column;overflow:hidden;", if std { "inline-flex" } else { "flex" }));
+                    s.push_str("display:inline-block;overflow:hidden;"); // a scroll box: it stands on its bottom edge
                     s.push_str(&format!("border:1px solid {border_c};padding:0;border-radius:2px;height:{}px;", n * 17 + 2));
                     s.push_str("box-sizing:border-box;");
                 }
@@ -721,8 +711,7 @@ fn root_css(dom: &Dom, id: NodeId, tag: &str) -> String {
             let radio = kind == "radio";
             let checked = dom.attr(id, "checked").is_some();
             s.push_str(&format!(
-                "display:{};box-sizing:border-box;width:13px;height:13px;position:relative;{}padding:0;{}",
-                inl_block(),
+                "display:inline-block;box-sizing:border-box;width:13px;height:13px;position:relative;{}padding:0;{}",
                 if radio { "margin:3px 3px 0 5px;" } else { "margin:3px 3px 3px 4px;" },
                 fs
             ));
@@ -748,31 +737,28 @@ fn root_css(dom: &Dom, id: NodeId, tag: &str) -> String {
             }
         }
         "range" => {
-            s.push_str(&format!("display:{};box-sizing:content-box;position:relative;width:129px;height:16px;margin:2px;padding:0;border:0;background:none;{}", inl_block(), fs));
+            s.push_str(&format!("display:inline-block;box-sizing:content-box;position:relative;width:129px;height:16px;margin:2px;padding:0;border:0;background:none;{}", fs));
         }
         "color" => {
             s.push_str(&format!(
-                "display:{};align-items:center;box-sizing:border-box;width:50px;height:27px;margin:0;padding:4px 2px;border:1px solid {border_c};border-radius:0;background-color:#efefef;{}",
-                inl(),
+                "display:inline-flex;align-items:center;box-sizing:border-box;width:50px;height:27px;margin:0;padding:4px 2px;border:1px solid {border_c};border-radius:0;background-color:#efefef;{}",
                 fs
             ));
         }
         "file" => {
             s.push_str(FONT);
-            s.push_str(&format!("display:{};align-items:center;box-sizing:content-box;margin:0;padding:0;border:0;{}", inl(), fs));
+            s.push_str(&format!("display:inline-flex;align-items:center;box-sizing:content-box;margin:0;padding:0;border:0;{}", fs));
         }
         "progress" => {
             s.push_str(&format!(
-                "display:{};box-sizing:border-box;width:160px;height:16px;margin:0;vertical-align:-0.2em;{}",
-                inl_block(),
+                "display:inline-block;box-sizing:border-box;width:160px;height:16px;margin:0;vertical-align:-0.2em;{}",
                 fs
             ));
             s.push_str("font-size:16px;");
         }
         "meter" => {
             s.push_str(&format!(
-                "display:{};box-sizing:border-box;width:80px;height:16px;margin:0;vertical-align:-0.2em;{}",
-                inl_block(),
+                "display:inline-block;box-sizing:border-box;width:80px;height:16px;margin:0;vertical-align:-0.2em;{}",
                 fs
             ));
         }
@@ -783,9 +769,7 @@ fn root_css(dom: &Dom, id: NodeId, tag: &str) -> String {
             s.push_str("display:block;position:relative;padding-left:18px");
         }
         "fieldset" => {
-            if std || true {
-                s.push_str("display:block;min-width:0;margin:0 2px;padding:.35em .75em .625em;border:2px groove #c0c0c0;");
-            }
+            s.push_str("display:block;min-width:0;margin:0 2px;padding:.35em .75em .625em;border:2px groove #c0c0c0;");
             if dom.attr(id, "data-sumi-lg").is_some() {
                 s.push_str("border-top-width:0 !important;");
             }

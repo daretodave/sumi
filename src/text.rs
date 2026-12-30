@@ -311,13 +311,15 @@ pub struct TextBlock {
     pub base_line_height: f32,
     /// textfx: `text-wrap: balance`.
     pub balance: bool,
+    /// `white-space: pre | pre-wrap`: spaces at the start of a line are content.
+    pub keep_spaces: bool,
     balance_off: f32,
     buffer: Option<Buffer>,
 }
 
 impl TextBlock {
     pub fn new(runs: Vec<Run>, align: TextAlign, wrap: WrapMode, clamp: Option<usize>, ellipsis: bool, base_size: f32, base_line_height: f32) -> Self {
-        TextBlock { runs, align, wrap, clamp, ellipsis, base_size, base_line_height, balance: false, balance_off: 0.0, buffer: None }
+        TextBlock { runs, align, wrap, clamp, ellipsis, base_size, base_line_height, balance: false, keep_spaces: false, balance_off: 0.0, buffer: None }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -420,12 +422,51 @@ impl TextBlock {
         (w, h)
     }
 
+    /// x offset of each of the first `len` bytes when the text stands on one line (after `layout`). Measuring with the same
+    /// shaping that paints keeps font features, emoji runs and fallback fonts exactly in place. In text that runs from
+    /// right to left the offsets still grow in reading order: they add up widths, they are not positions.
+    pub fn offsets(&self, len: usize) -> Vec<f32> {
+        let mut pos = vec![0.0f32; len + 1];
+        for r in self.buffer.iter().flat_map(|b| b.layout_runs()) {
+            if r.glyphs.iter().any(|g| g.level.is_rtl()) {
+                let mut w = vec![0.0f32; len + 1]; // width that ends at each byte
+                for g in r.glyphs {
+                    let Some(seg) = r.text.get(g.start..g.end) else { continue };
+                    let n = seg.chars().count().max(1) as f32;
+                    for (bi, c) in seg.char_indices() {
+                        w[g.start + bi + c.len_utf8()] += g.w / n;
+                    }
+                }
+                let mut x = 0.0;
+                for (p, w) in pos.iter_mut().zip(w) {
+                    x += w;
+                    *p = x;
+                }
+                continue;
+            }
+            for g in r.glyphs {
+                let Some(seg) = r.text.get(g.start..g.end) else { continue };
+                let n = seg.chars().count().max(1) as f32;
+                for (k, (bi, _)) in seg.char_indices().enumerate() {
+                    pos[g.start + bi] = g.x + g.w * k as f32 / n;
+                }
+                pos[g.end] = g.x + g.w;
+            }
+        }
+        for i in 1..pos.len() {
+            if pos[i] < pos[i - 1] {
+                pos[i] = pos[i - 1];
+            }
+        }
+        pos
+    }
+
     /// Visits laid-out lines (after `layout`). Returns false when nothing is laid out.
     pub fn lines(&self) -> Vec<LineInfo<'_>> {
         let Some(buf) = self.buffer.as_ref() else { return vec![] };
         buf.layout_runs()
             .map(|r| {
-                let lead = r.glyphs.iter().take_while(|g| r.text.get(g.start..g.end).is_some_and(|t| !t.is_empty() && t.chars().all(|c| c == ' '))).count();
+                let lead = r.glyphs.iter().take_while(|g| !self.keep_spaces && r.text.get(g.start..g.end).is_some_and(|t| !t.is_empty() && t.chars().all(|c| c == ' '))).count();
                 let shift: f32 = r.glyphs[..lead].iter().map(|g| g.w).sum();
                 LineInfo { glyphs: &r.glyphs[lead..], x_shift: shift - self.balance_off, baseline: r.line_y, top: r.line_top, height: r.line_height, width: r.line_w - shift }
             })

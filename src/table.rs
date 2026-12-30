@@ -13,7 +13,7 @@ use crate::html::{Dom, NodeId, NodeKind};
 use crate::style::*;
 use crate::text::{TextBlock, TextEngine, WrapMode};
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::rc::Rc;
 use taffy::{AvailableSpace, NodeId as TNode, Size, TaffyTree};
 
@@ -260,23 +260,16 @@ pub trait Run {
 
 thread_local! {
     static REG: RefCell<HashMap<usize, Table>> = RefCell::new(HashMap::new());
-    static OWNED: RefCell<HashSet<usize>> = RefCell::new(HashSet::new());
     static DEPTH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 pub fn reset() {
     REG.with(|r| r.borrow_mut().clear());
-    OWNED.with(|r| r.borrow_mut().clear());
     DEPTH.with(|d| d.set(0));
 }
 
 pub fn is_table(idx: usize) -> bool {
     REG.with(|r| r.borrow().contains_key(&idx))
-}
-
-/// Boxes that live in a table's private tree (the default layout loop must not read them from the main tree).
-pub fn owned(idx: usize) -> bool {
-    OWNED.with(|o| o.borrow().contains(&idx))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -303,6 +296,8 @@ struct Cell {
     min_w: f32,
     max_w: f32,
     proxies: Vec<usize>,
+    /// The Taffy style the cell was built with. Aligning its content changes the live one.
+    built: Option<taffy::Style>,
 }
 
 struct Cap {
@@ -922,6 +917,7 @@ pub fn build<H: Host>(h: &mut H, dom: &Dom, styles: &[Option<Rc<Style>>], id: No
             min_w: 0.0,
             max_w: 0.0,
             proxies: cell_proxies[i].iter().map(|x| x.1).collect(),
+            built: None,
         });
         for &(layer, b) in &cell_proxies[i] {
             layers[layer].push(b);
@@ -1032,7 +1028,6 @@ pub fn build<H: Host>(h: &mut H, dom: &Dom, styles: &[Option<Rc<Style>>], id: No
         kids.extend(caps.iter().filter(|c| c.bottom).map(|c| c.bx));
         h.bx(leaf).children = kids;
     }
-    OWNED.with(|o| o.borrow_mut().extend(members.iter().copied()));
     let row_h: Vec<f32> = {
         let mut v = vec![0.0f32; nrows];
         for (r, fr) in flat_rows.iter().enumerate() {
@@ -1080,6 +1075,15 @@ fn node_size(t: &TaffyTree<usize>, n: TNode) -> (f32, f32) {
     t.layout(n).map(|l| (l.size.width, l.size.height)).unwrap_or((0.0, 0.0))
 }
 
+impl Cell {
+    /// Sets the outer size of the cell on its original style.
+    fn resize(&mut self, tree: &mut TaffyTree<usize>, w: Option<f32>, h: Option<f32>) {
+        let built = self.built.get_or_insert_with(|| tree.style(self.node).cloned().unwrap_or_default()).clone();
+        let _ = tree.set_style(self.node, built);
+        set_cell_size(tree, self.node, w, h);
+    }
+}
+
 fn set_cell_size(tree: &mut TaffyTree<usize>, node: TNode, w: Option<f32>, h: Option<f32>) {
     if let Ok(st) = tree.style(node) {
         let mut st = st.clone();
@@ -1097,7 +1101,7 @@ fn ensure_intrinsic<R: Run + ?Sized>(r: &mut R, d: &mut Table) {
     let n = d.ncols;
     for i in 0..d.cells.len() {
         let node = d.cells[i].node;
-        set_cell_size(&mut d.tree, node, None, None);
+        d.cells[i].resize(&mut d.tree, None, None);
         r.run(&mut d.tree, node, Size { width: AvailableSpace::MinContent, height: AvailableSpace::MaxContent });
         let wmin = node_size(&d.tree, node).0;
         r.run(&mut d.tree, node, Size { width: AvailableSpace::MaxContent, height: AvailableSpace::MaxContent });
@@ -1316,7 +1320,7 @@ fn geometry<R: Run + ?Sized>(r: &mut R, d: &mut Table, wt: f32) -> Rc<Geom> {
     for i in 0..d.cells.len() {
         let (c0, cs, node) = (d.cells[i].c, d.cells[i].cs, d.cells[i].node);
         let w: f32 = colw[c0..(c0 + cs).min(colw.len())].iter().sum::<f32>() + sp.0 * (cs - 1) as f32;
-        set_cell_size(&mut d.tree, node, Some(w), None);
+        d.cells[i].resize(&mut d.tree, Some(w), None);
         r.run(&mut d.tree, node, Size { width: AvailableSpace::Definite(w), height: AvailableSpace::MaxContent });
         let hn = node_size(&d.tree, node).1;
         let c = &d.cells[i];
@@ -1445,10 +1449,9 @@ pub fn finalize<R: Run + ?Sized>(r: &mut R, idx: usize) {
         let w: f32 = colw[c0..(c0 + cs).min(colw.len())].iter().sum::<f32>() + sp.0 * (cs - 1) as f32;
         let end = (r0 + rs).min(nr);
         let h: f32 = rowh[r0..end].iter().sum::<f32>() + sp.1 * (rs - 1) as f32;
+        d.cells[i].resize(&mut d.tree, Some(w), Some(h));
         if let Ok(st) = d.tree.style(node) {
             let mut st = st.clone();
-            st.box_sizing = taffy::BoxSizing::BorderBox;
-            st.size = Size { width: taffy::Dimension::length(w), height: taffy::Dimension::length(h) };
             match valign {
                 VAl::Middle | VAl::Bottom => {
                     st.display = taffy::Display::Flex;
@@ -1600,23 +1603,17 @@ pub fn measure_def(boxes: &mut Vec<LBox>, eng: &mut TextEngine, i: usize, known:
 
 impl<'a> Host for Builder<'a> {
     fn begin(&mut self) -> (TaffyTree<usize>, usize) {
-        (std::mem::replace(&mut self.tree, TaffyTree::new()), self.boxes.len())
+        self.begin_own(false)
     }
     fn end(&mut self, token: (TaffyTree<usize>, usize)) -> (TaffyTree<usize>, Vec<usize>) {
-        let own = std::mem::replace(&mut self.tree, token.0);
-        let members: Vec<usize> = OWNED.with(|o| {
-            let o = o.borrow();
-            (token.1..self.boxes.len()).filter(|i| !o.contains(i)).collect()
-        });
-        OWNED.with(|o| o.borrow_mut().extend(members.iter().copied()));
-        (own, members)
+        self.end_own(token)
     }
     fn mk(&mut self, style: Rc<Style>, kind: BoxKind, children: Vec<usize>, tag: &str) -> usize {
         self.make_box(style, kind, children, tag, None)
     }
     fn content(&mut self, style: &Rc<Style>, kids: &[NodeId]) -> Vec<usize> {
         if self.inline_only(kids) {
-            self.anon_text(style, kids).into_iter().collect()
+            self.inline_content(style, kids)
         } else {
             self.build_children(style, kids, false)
         }

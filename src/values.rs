@@ -803,7 +803,7 @@ const INHERITED: &[&str] = &[
 /// Properties covered by `all`.
 const PROPS: &[&str] = &[
     "color", "font-family", "font-weight", "font-style", "line-height", "letter-spacing", "text-align", "text-transform", "text-decoration",
-    "white-space", "word-break", "overflow-wrap", "text-shadow", "visibility", "display", "position", "top", "right", "bottom", "left",
+    "white-space", "word-break", "overflow-wrap", "text-shadow", "visibility", "display", "vertical-align", "position", "top", "right", "bottom", "left",
     "width", "height", "min-width", "min-height", "max-width", "max-height", "aspect-ratio", "margin", "padding", "border-width",
     "border-color", "border-style", "border-radius", "box-sizing", "overflow", "flex-direction", "flex-wrap", "justify-content",
     "align-items", "align-self", "align-content", "gap", "flex-grow", "flex-shrink", "flex-basis", "order", "z-index", "opacity",
@@ -830,7 +830,8 @@ fn copy_prop(s: &mut Style, src: &Style, name: &str) -> bool {
         "overflow-wrap" | "word-wrap" => cp!(overflow_wrap_break),
         "text-shadow" => cp!(text_shadow),
         "visibility" => cp!(visible),
-        "display" => cp!(display),
+        "display" => cp!(display, inline_level),
+        "vertical-align" => cp!(valign),
         "position" => cp!(position),
         "top" => s.inset[0] = src.inset[0],
         "right" => s.inset[1] = src.inset[1],

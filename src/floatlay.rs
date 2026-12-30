@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::float::*;
+use std::collections::HashSet;
 
 type Flt = HashMap<usize, (f32, Vec<Excl>)>;
 
@@ -54,9 +55,11 @@ fn is_bfc(tree: &TaffyTree<usize>, node: TNode) -> bool {
 
 type Found = Vec<(usize, Vec<Excl>)>;
 
-fn walk(cx: &Cx, tree: &TaffyTree<usize>, i: usize, ox: f32, oy: f32, floats: &mut Vec<Excl>, out: &mut Found) {
+#[allow(clippy::too_many_arguments)]
+/// `mine`: the boxes of this Taffy tree. Boxes of a table's private trees hang below its leaf and have foreign node ids.
+fn walk(cx: &Cx, tree: &TaffyTree<usize>, mine: &HashSet<usize>, i: usize, ox: f32, oy: f32, floats: &mut Vec<Excl>, out: &mut Found) {
     let kids = cx.b.boxes[i].children.clone();
-    for c in kids {
+    for c in kids.into_iter().filter(|c| mine.contains(c)) {
         let b = &cx.b.boxes[c];
         let (cx0, cy0) = (ox + b.x, oy + b.y);
         if cx.ifc.contains_key(&c) {
@@ -64,19 +67,19 @@ fn walk(cx: &Cx, tree: &TaffyTree<usize>, i: usize, ox: f32, oy: f32, floats: &m
             out.push((c, rel));
         } else if let Some(e) = excl_of(cx, c, cx0, cy0) {
             floats.push(e);
-            walk(cx, tree, c, cx0, cy0, &mut vec![], out);
+            walk(cx, tree, mine, c, cx0, cy0, &mut vec![], out);
         } else if is_bfc(tree, b.node) {
-            walk(cx, tree, c, cx0, cy0, &mut vec![], out);
+            walk(cx, tree, mine, c, cx0, cy0, &mut vec![], out);
         } else {
-            walk(cx, tree, c, cx0, cy0, floats, out);
+            walk(cx, tree, mine, c, cx0, cy0, floats, out);
         }
     }
 }
 
 /// Recomputes the exclusions of every IFC under `root`; returns true if any changed (those IFCs are marked dirty).
-fn update(cx: &mut Cx, tree: &mut TaffyTree<usize>, root: usize) -> bool {
+fn update(cx: &mut Cx, tree: &mut TaffyTree<usize>, mine: &HashSet<usize>, root: usize) -> bool {
     let mut out = vec![];
-    walk(cx, tree, root, 0.0, 0.0, &mut vec![], &mut out);
+    walk(cx, tree, mine, root, 0.0, 0.0, &mut vec![], &mut out);
     let mut changed = false;
     for (c, ex) in out {
         let w = cx.b.boxes[c].w;
@@ -108,9 +111,10 @@ pub fn settle(cx: &mut Cx, tree: &mut TaffyTree<usize>, root: usize, root_node: 
     if !cx.has_floats {
         return;
     }
+    let mine: HashSet<usize> = members.iter().copied().collect();
     for _ in 0..14 {
         read_members(cx, tree, members);
-        if !update(cx, tree, root) {
+        if !update(cx, tree, &mine, root) {
             return;
         }
         run_tree(cx, tree, root_node, avail);
@@ -132,7 +136,7 @@ pub fn slots(cx: &Cx, idx: usize, width: Option<f32>, atoms: &[Atom], ars: &[AR]
             match a.kind {
                 AtomKind::Atomic(k) => {
                     let ar = ars[k];
-                    if d.atomics[k].1 == VA::Baseline {
+                    if d.atomics[k].va == VA::Baseline {
                         top = top.max(ar.mt + ar.base);
                         bot = bot.max(ar.h - ar.base + ar.mb);
                     } else {

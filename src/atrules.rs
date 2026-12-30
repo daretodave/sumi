@@ -491,7 +491,7 @@ const SUPPORTED: &[&str] = &[
     "text-shadow", "transform", "transform-origin", "object-fit", "object-position", "font", "font-family", "font-size", "font-weight",
     "font-style", "line-height", "letter-spacing", "text-align", "text-transform", "text-decoration", "text-decoration-line",
     "white-space", "word-break", "overflow-wrap", "word-wrap", "text-overflow", "line-clamp", "-webkit-line-clamp", "all",
-    "container", "container-type", "container-name", "inline-size", "block-size",
+    "container", "container-type", "container-name", "inline-size", "block-size", "vertical-align",
 ];
 
 fn supports_leaf(leaf: &str) -> bool {

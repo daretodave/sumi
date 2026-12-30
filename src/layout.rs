@@ -5,7 +5,7 @@ use crate::html::{Dom, NodeId, NodeKind};
 use crate::img::{self, Decoded};
 use crate::style::*;
 use crate::text::{Run, RunStyle, TextBlock, TextEngine, WrapMode};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use taffy::{
     AvailableSpace, BoxSizing, Dimension, LengthPercentage, LengthPercentageAuto, NodeId as TNode, Overflow, Point,
@@ -18,6 +18,8 @@ pub enum BoxKind {
     Image(Option<Rc<Decoded>>),
     /// svg: inline `<svg>` or `<img>` pointing at an SVG data URI.
     Svg(Rc<crate::svg::SvgDoc>),
+    /// Inline content set in line boxes: its plain text. What is drawn are its children (see `standards`).
+    Lines(Rc<str>),
 }
 
 pub struct LBox {
@@ -42,9 +44,51 @@ pub struct LayoutTree {
     pub root: usize,
     pub width: f32,
     pub height: f32,
+    /// Some content is set in line boxes, which may stand at fractions of a pixel.
+    pub lines: bool,
 }
 
-// flow: standards mode (browser block + inline layout) lives in these child modules.
+/// How an element takes part in its parent's flow. Both modes sort every element into one of these (see `levels`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Level {
+    /// Makes no box: `display:none`, `<head>` and friends, `display:contents` (its children take its place).
+    Skip,
+    /// Out of flow: `position:absolute` / `fixed`.
+    Abs,
+    Block,
+    /// An inline box: its content flows with the text around it.
+    Inline,
+    /// One unbreakable box that sits in a line of text (`inline-block`, `inline-flex`, an inline image, a form control).
+    Atomic,
+    Br,
+}
+
+/// Elements that are one box on the outside even with `display:inline`.
+pub(crate) fn is_replaced(tag: &str) -> bool {
+    matches!(tag, "img" | "svg" | "input" | "button" | "select" | "textarea" | "progress" | "meter")
+}
+
+/// Sorts every node. `own` judges an element by itself; an inline box that holds block-level content anywhere below is
+/// then turned into a block. Children come first, so each node is looked at once however deep the nesting is.
+pub(crate) fn levels(dom: &Dom, own: impl Fn(NodeId) -> Level, contents: impl Fn(NodeId) -> bool) -> Vec<Level> {
+    let mut out = vec![Level::Skip; dom.nodes.len()];
+    fn holds_block(dom: &Dom, id: NodeId, out: &[Level], contents: &dyn Fn(NodeId) -> bool) -> bool {
+        dom.nodes[id].children.iter().any(|&c| out[c] == Level::Block || (out[c] == Level::Skip && contents(c) && holds_block(dom, c, out, contents)))
+    }
+    fn walk(dom: &Dom, id: NodeId, out: &mut [Level], own: &dyn Fn(NodeId) -> Level, contents: &dyn Fn(NodeId) -> bool) {
+        for &c in &dom.nodes[id].children {
+            walk(dom, c, out, own, contents);
+        }
+        out[id] = match own(id) {
+            Level::Inline if holds_block(dom, id, out, contents) => Level::Block,
+            l => l,
+        };
+    }
+    walk(dom, 0, &mut out, &own, &contents);
+    out
+}
+
+// flow: line boxes (inline formatting) and standards mode (browser block layout) live in these child modules.
 #[path = "inline.rs"]
 pub mod inline;
 #[path = "standards.rs"]
@@ -68,6 +112,20 @@ struct Builder<'a> {
     tree: TaffyTree<usize>,
     boxes: Vec<LBox>,
     images: HashMap<String, Option<Rc<Decoded>>>,
+    /// Flow level of every DOM node.
+    levels: Vec<Level>,
+    /// Inline formatting contexts by box index (see `standards`).
+    ifc: HashMap<usize, standards::IfcData>,
+    /// Boxes laid out in a Taffy tree of their own: atomic inlines and out-of-flow boxes inside a line.
+    detached: HashMap<usize, standards::Detached>,
+    /// Boxes that belong to such a private tree (or a table cell's), not to the main one.
+    owned: HashSet<usize>,
+    /// Out-of-flow elements met inside inline content whose containing block is the block around it.
+    hoisted: Vec<NodeId>,
+    /// The private trees being built right now, outermost first: true for a box that stands in a line, false for table cells.
+    own: Vec<bool>,
+    /// Height of the canvas, if set.
+    view_h: Option<f32>,
 }
 
 fn dim(l: Len) -> Dimension {
@@ -124,10 +182,6 @@ fn to_taffy(s: &Style, replaced_ratio: Option<f32>) -> taffy::Style {
         t.align_items = a;
     }
     t.align_self = s.align_self;
-    #[cfg(feature = "css-extra")]
-    if t.align_self.is_none() && crate::cssx::shrinks(s) {
-        t.align_self = Some(taffy::AlignItems::FLEX_START); // css-extra: inline-flex / inline-grid shrink-to-fit
-    }
     if let Some(a) = s.align_content {
         t.align_content = a;
     }
@@ -151,7 +205,183 @@ fn to_taffy(s: &Style, replaced_ratio: Option<f32>) -> taffy::Style {
     t
 }
 
+fn skips(dom: &Dom, styles: &[Option<Rc<Style>>], id: NodeId) -> bool {
+    match dom.tag(id) {
+        Some(t) => SKIP_TAGS.contains(&t) || styles[id].as_ref().is_none_or(|s| s.display == Display::None),
+        None => false,
+    }
+}
+
+/// The author made this element a flex or grid container: its children are items, whatever their own `display`.
+fn holds_items(s: &Style) -> bool {
+    matches!(s.display, Display::Flex | Display::Grid) || (s.display == Display::Auto && s.flex_props_set)
+}
+
+/// The default mode's flow level of an element by itself. The author's `display` decides; only without one does the tag:
+/// `INLINE_TAGS` are inline, everything else is a block (images too, unless they stand inside an inline element).
+fn own_level(dom: &Dom, styles: &[Option<Rc<Style>>], id: NodeId) -> Level {
+    let (Some(tag), Some(s)) = (dom.tag(id), styles[id].as_ref()) else { return Level::Skip };
+    if skips(dom, styles, id) {
+        return Level::Skip;
+    }
+    if s.position == Position::Absolute {
+        return Level::Abs;
+    }
+    #[cfg(feature = "table")]
+    match s.tbl.as_ref().map(|t| t.disp) {
+        Some(table::TDisp::InlineTable) => return Level::Atomic,
+        Some(_) => return Level::Block,
+        None => {}
+    }
+    // The parent is a flex column as far as this mode is concerned: a box that asks to be placed as a flex item is one.
+    let item = s.align_self.is_some() || s.flex_grow > 0.0 || s.margin.contains(&Len::Auto);
+    let in_text = || {
+        let Some(p) = dom.nodes[id].parent else { return false };
+        dom.tag(p) == Some("sumi-bc") || (own_level(dom, styles, p) == Level::Inline && !dom.nodes[p].parent.and_then(|g| styles[g].as_ref()).is_some_and(|g| holds_items(g)))
+    };
+    match s.display {
+        _ if s.inline_level && !item => Level::Atomic,
+        Display::Auto | Display::Inline if tag == "br" => Level::Br,
+        Display::Inline if is_replaced(tag) => Level::Atomic,
+        Display::Inline => Level::Inline,
+        Display::Auto if INLINE_TAGS.contains(&tag) => Level::Inline,
+        Display::Auto if matches!(tag, "img" | "svg") && in_text() => Level::Atomic,
+        _ => Level::Block,
+    }
+}
+
+/// Flow levels of the whole document by the rules of the current mode.
+fn flow_levels(dom: &Dom, styles: &[Option<Rc<Style>>]) -> Vec<Level> {
+    if standards::on() { levels(dom, |i| standards::own_level(dom, styles, i), standards::is_contents) } else { levels(dom, |i| own_level(dom, styles, i), |_| false) }
+}
+
+/// A block inside an inline element cuts that element in two and stands between the halves (CSS 2.2, 9.2.1.1). This is done to
+/// the document itself, after the cascade, so that layout only ever sees inline elements with inline content. (An element
+/// that is painted as a group cannot be cut; it becomes a block.)
+pub fn split_inlines(dom: &mut Dom, styles: &mut Vec<Option<Rc<Style>>>) {
+    let mut lv = flow_levels(dom, styles);
+    fn inner_first(dom: &Dom, id: NodeId, out: &mut Vec<NodeId>) {
+        for &c in &dom.nodes[id].children {
+            inner_first(dom, c, out);
+        }
+        out.push(id);
+    }
+    let mut order = vec![];
+    inner_first(dom, 0, &mut order);
+    let own = |dom: &Dom, styles: &[Option<Rc<Style>>], i| if standards::on() { standards::own_level(dom, styles, i) } else { own_level(dom, styles, i) };
+    order.retain(|&i| {
+        lv[i] == Level::Block
+            && own(dom, styles, i) == Level::Inline
+            && styles[i].as_ref().is_some_and(|s| s.opacity >= 1.0 && s.fx.is_none())
+            && !dom.nodes[i].parent.and_then(|p| styles[p].as_ref()).is_some_and(|p| holds_items(p))
+    });
+    for id in order {
+        let (Some(up), Some(style)) = (dom.nodes[id].parent, styles[id].clone()) else { continue };
+        // runs of inline content (Ok) with the blocks (Err) between them
+        let mut parts: Vec<Result<Vec<NodeId>, NodeId>> = vec![Ok(vec![])];
+        for k in std::mem::take(&mut dom.nodes[id].children) {
+            if lv[k] == Level::Block {
+                parts.extend([Err(k), Ok(vec![])]);
+            } else if let Some(Ok(run)) = parts.last_mut() {
+                run.push(k);
+            }
+        }
+        let n = parts.len();
+        let mut out = vec![];
+        let mut reuse = Some(id);
+        for (i, part) in parts.into_iter().enumerate() {
+            let run = match part {
+                Err(k) => {
+                    dom.nodes[k].parent = Some(up);
+                    out.push(k);
+                    continue;
+                }
+                Ok(run) => run,
+            };
+            // Only the first half has the element's left edge and only the last one its right edge.
+            let mut half = (*style).clone();
+            for side in [(i > 0).then_some(3), (i + 1 < n).then_some(1)].into_iter().flatten() {
+                half.margin[side] = Len::Px(0.0);
+                half.padding[side] = Len::Px(0.0);
+                half.border_width[side] = 0.0;
+            }
+            let edge = [1, 3].iter().any(|&k| !matches!(half.margin[k], Len::Px(0.0) | Len::Auto) || half.padding[k] != Len::Px(0.0) || half.border_width[k] > 0.0);
+            if !edge && run.iter().all(|&k| matches!(&dom.nodes[k].kind, NodeKind::Text(t) if is_blank(t))) {
+                continue;
+            }
+            let node = reuse.take().unwrap_or_else(|| {
+                let kind = dom.nodes[id].kind.clone();
+                dom.nodes.push(crate::html::Node { kind, parent: Some(up), children: vec![] });
+                styles.push(None);
+                lv.push(Level::Inline);
+                dom.nodes.len() - 1
+            });
+            for &k in &run {
+                dom.nodes[k].parent = Some(node);
+            }
+            dom.nodes[node].children = run;
+            styles[node] = Some(Rc::new(half));
+            lv[node] = Level::Inline;
+            out.push(node);
+        }
+        if let Some(at) = dom.nodes[up].children.iter().position(|&c| c == id) {
+            dom.nodes[up].children.splice(at..=at, out);
+        }
+    }
+}
+
+/// An inline box that needs real geometry. Plain text runs only know colour, font, decoration and a background colour.
+fn boxy(s: &Style) -> bool {
+    let set = |l: Len| !matches!(l, Len::Auto | Len::Px(0.0));
+    let paints = s.background_color.a > 0.0;
+    set(s.margin[1])
+        || set(s.margin[3])
+        || set(s.padding[1])
+        || set(s.padding[3])
+        || s.border_width.iter().any(|&w| w > 0.0)
+        || (paints && (set(s.padding[0]) || set(s.padding[2]) || s.radius.iter().any(|r| set(r.0) || set(r.1))))
+        || !s.bg_images.is_empty()
+        || !s.box_shadow.is_empty()
+        || s.opacity < 1.0
+        || s.valign != VA::Baseline
+        || s.ext.as_ref().is_some_and(|e| e.outline_style != BorderStyle::None)
+        || (s.position == Position::Relative && s.inset.iter().any(|&l| set(l)))
+}
+
 impl<'a> Builder<'a> {
+    fn new(dom: &'a Dom, styles: &'a [Option<Rc<Style>>], eng: &'a mut TextEngine) -> Self {
+        Builder {
+            dom,
+            styles,
+            eng,
+            tree: TaffyTree::new(),
+            boxes: vec![],
+            images: HashMap::new(),
+            levels: vec![],
+            ifc: HashMap::new(),
+            detached: HashMap::new(),
+            owned: HashSet::new(),
+            hoisted: vec![],
+            own: vec![],
+            view_h: None,
+        }
+    }
+
+    /// Boxes made from here until `end_own` go into a Taffy tree of their own.
+    fn begin_own(&mut self, in_line: bool) -> (TaffyTree<usize>, usize) {
+        self.own.push(in_line);
+        (std::mem::replace(&mut self.tree, TaffyTree::new()), self.boxes.len())
+    }
+
+    /// Returns that tree and its boxes, without those that belong to a tree nested deeper.
+    fn end_own(&mut self, (outer, from): (TaffyTree<usize>, usize)) -> (TaffyTree<usize>, Vec<usize>) {
+        self.own.pop();
+        let own = std::mem::replace(&mut self.tree, outer);
+        let members: Vec<usize> = (from..self.boxes.len()).filter(|i| !self.owned.contains(i)).collect();
+        self.owned.extend(members.iter().copied());
+        (own, members)
+    }
+
     fn make_box(&mut self, style: Rc<Style>, kind: BoxKind, children: Vec<usize>, tag: &str, ratio: Option<f32>) -> usize {
         let idx = self.boxes.len();
         let ts = to_taffy(&style, ratio);
@@ -183,90 +413,94 @@ impl<'a> Builder<'a> {
         self.styles[id].as_ref()
     }
 
-    fn is_inline_level(&self, id: NodeId) -> bool {
-        let Some(tag) = self.dom.tag(id) else { return false };
-        let Some(s) = self.style_of(id) else { return false };
-        (tag == "br" || INLINE_TAGS.contains(&tag)) && matches!(s.display, Display::Auto | Display::Inline) && s.position != Position::Absolute
-    }
-
-    fn skipped(&self, id: NodeId) -> bool {
-        match self.dom.tag(id) {
-            Some(t) => SKIP_TAGS.contains(&t) || self.style_of(id).is_none_or(|s| s.display == Display::None),
-            None => false,
+    /// Height of an element's content box when its styles make it definite (a length, or percentages of one all the way up).
+    fn definite_height(&self, id: NodeId) -> Option<f32> {
+        let (Some(tag), Some(s)) = (self.dom.tag(id), self.style_of(id)) else { return self.view_h };
+        if tag == "html" && !standards::on() {
+            return self.view_h; // transparent in the default mode
         }
+        let up = |p: f32| self.definite_height(self.dom.nodes[id].parent?).map(|h| h * p / 100.0);
+        let edges: f32 = [s.padding[0], s.padding[2]].iter().map(|l| if let Len::Px(p) = l { *p } else { 0.0 }).sum::<f32>() + s.border_width[0] + s.border_width[2];
+        let h = match s.height {
+            Len::Px(p) => p,
+            Len::Pct(p) => up(p)?,
+            Len::Auto => return None,
+        };
+        Some(if s.border_box { (h - edges).max(0.0) } else { h })
     }
 
-    /// Whether the subtree below `ids` has anything that produces boxes/text.
-    fn has_content(&self, ids: &[NodeId]) -> bool {
-        ids.iter().any(|&c| match &self.dom.nodes[c].kind {
-            NodeKind::Text(t) => !is_blank(t),
-            NodeKind::Element { .. } => !self.skipped(c),
-            _ => false,
+    /// Whether plain text runs draw this inline content of `parent` exactly. If not it gets line boxes
+    /// (`standards::make_ifc`). So does all text inside a box that stands in a line, so that both follow the same metrics.
+    fn plain(&self, parent: &Style, ids: &[NodeId]) -> bool {
+        #[cfg(feature = "text-extra")]
+        if parent.tx2.as_deref().is_some_and(|t| t.indent != (0.0, 0.0) || t.word_spacing != 0.0 || t.align_last.is_some()) {
+            return false; // text-extra: text-indent, word-spacing and text-align-last are line box features
+        }
+        let _ = parent;
+        !self.own.contains(&true) && self.plain_runs(ids)
+    }
+
+    fn plain_runs(&self, ids: &[NodeId]) -> bool {
+        ids.iter().all(|&c| match self.levels[c] {
+            Level::Skip | Level::Br => true,
+            Level::Inline => !self.style_of(c).is_some_and(|s| boxy(s)) && self.plain_runs(&self.dom.nodes[c].children),
+            Level::Atomic | Level::Abs | Level::Block => false,
         })
     }
 
+    fn skipped(&self, id: NodeId) -> bool {
+        skips(self.dom, self.styles, id)
+    }
+
+    /// Whether `ids` are nothing but inline content (and at least some of it).
     fn inline_only(&self, ids: &[NodeId]) -> bool {
         let mut any = false;
         for &c in ids {
             match &self.dom.nodes[c].kind {
                 NodeKind::Text(t) => any |= !is_blank(t),
-                NodeKind::Element { .. } => {
-                    if self.skipped(c) {
-                        continue;
-                    }
-                    if !self.is_inline_level(c) {
-                        return false;
-                    }
-                    // An inline element that itself holds block content makes the parent a flex container.
-                    let kids = &self.dom.nodes[c].children;
-                    if self.dom.tag(c) != Some("br") && !self.inline_only_or_empty(kids) {
-                        return false;
-                    }
-                    any = true;
-                }
+                NodeKind::Element { .. } => match self.levels[c] {
+                    Level::Skip => {}
+                    Level::Inline | Level::Atomic | Level::Br => any = true,
+                    Level::Abs | Level::Block => return false,
+                },
                 _ => {}
             }
         }
         any
     }
 
-    fn inline_only_or_empty(&self, ids: &[NodeId]) -> bool {
-        !self.has_content(ids) || self.inline_only(ids)
-    }
-
     fn build_children(&mut self, parent: &Rc<Style>, ids: &[NodeId], explicit_flex: bool) -> Vec<usize> {
         let mut out: Vec<usize> = vec![];
         let mut pending: Vec<NodeId> = vec![];
+        let mut beside: Vec<usize> = vec![]; // out-of-flow boxes met in the middle of inline content: they do not split the line
         for &id in ids {
             match &self.dom.nodes[id].kind {
                 NodeKind::Text(t) => {
                     if explicit_flex {
                         if !is_blank(t) {
-                            if let Some(b) = self.anon_text(parent, &[id]) {
-                                out.push(b);
-                            }
+                            out.extend(self.inline_content(parent, &[id]));
                         }
                     } else {
                         pending.push(id);
                     }
                 }
-                NodeKind::Element { .. } => {
-                    if self.skipped(id) {
-                        continue;
-                    }
-                    if !explicit_flex && self.is_inline_level(id) {
-                        pending.push(id);
-                    } else {
+                NodeKind::Element { .. } => match self.levels[id] {
+                    Level::Skip => {}
+                    Level::Inline | Level::Atomic | Level::Br if !explicit_flex => pending.push(id),
+                    Level::Abs if !explicit_flex && !pending.is_empty() => beside.extend(self.build_element(id)),
+                    _ => {
                         self.flush_pending(parent, &mut pending, &mut out);
+                        out.append(&mut beside);
                         if let Some(b) = self.build_element(id) {
                             out.push(b);
                         }
                     }
-                }
+                },
                 _ => {}
             }
         }
         self.flush_pending(parent, &mut pending, &mut out);
+        out.append(&mut beside);
         // `order` (stable)
         out.sort_by_key(|&b| self.boxes[b].style.order);
         out
@@ -282,10 +516,21 @@ impl<'a> Builder<'a> {
             _ => true,
         });
         if significant {
-            if let Some(b) = self.anon_text(parent, &ids) {
-                out.push(b);
-            }
+            out.extend(self.inline_content(parent, &ids));
         }
+    }
+
+    /// Boxes for a run of inline content: a text box, or line boxes when there is more to draw than text (plus any
+    /// out-of-flow boxes found inside it that belong to `parent`).
+    fn inline_content(&mut self, parent: &Rc<Style>, ids: &[NodeId]) -> Vec<usize> {
+        if self.plain(parent, ids) {
+            return self.anon_text(parent, ids).into_iter().collect();
+        }
+        let mut out: Vec<usize> = standards::make_ifc(self, parent, ids).into_iter().collect();
+        for id in std::mem::take(&mut self.hoisted) {
+            out.extend(self.build_element(id));
+        }
+        out
     }
 
     fn anon_text(&mut self, parent: &Rc<Style>, ids: &[NodeId]) -> Option<usize> {
@@ -324,6 +569,7 @@ impl<'a> Builder<'a> {
         };
         let mut tb = TextBlock::new(runs, style.text_align, wrap, style.line_clamp, style.text_ellipsis, style.font_size, style.line_height_px(ratio));
         tb.balance = style.tfx.balance; // textfx:
+        tb.keep_spaces = !style.white_space.collapses_spaces();
         tb
     }
 
@@ -447,15 +693,18 @@ impl<'a> Builder<'a> {
             return Some(self.svg_box(&style, doc, id, "svg"));
         }
         let kids: Vec<NodeId> = self.dom.nodes[id].children.clone();
-        let explicit_flex = style.display == Display::Flex || (style.display == Display::Auto && style.flex_props_set) || style.display == Display::Grid;
+        let explicit_flex = holds_items(&style);
         #[cfg(feature = "multicol")]
-        if crate::multicol::is_container(&style) && !explicit_flex && self.inline_only(&kids) {
+        let columns = crate::multicol::is_container(&style) && !explicit_flex && self.own.is_empty(); // not in lines and table cells
+        #[cfg(feature = "multicol")]
+        if columns && self.inline_only(&kids) {
             // multicol: a column container holding only inline content flows its text through the columns
-            if let Some(t) = self.anon_text(&style, &kids) {
-                return Some(self.mc_container(style, vec![t], &tag));
+            let content = self.inline_content(&style, &kids);
+            if !content.is_empty() {
+                return Some(self.mc_container(style, content, &tag));
             }
         }
-        if self.inline_only(&kids) && !explicit_flex {
+        if !explicit_flex && self.inline_only(&kids) && self.plain(&style, &kids) {
             let block = self.text_block(&style, &kids);
             return Some(self.make_box(style, BoxKind::Text(block), vec![], &tag, None));
         }
@@ -466,7 +715,7 @@ impl<'a> Builder<'a> {
         }
         let children = self.build_children(&style, &kids, explicit_flex);
         #[cfg(feature = "multicol")]
-        if crate::multicol::is_container(&style) && !explicit_flex {
+        if columns {
             return Some(self.mc_container(st, children, &tag)); // multicol: wrap the children in column flows
         }
         Some(self.make_box(st, BoxKind::Container, children, &tag, None))
@@ -593,7 +842,7 @@ fn measure_box(b: &mut LBox, eng: &mut TextEngine, known: Size<Option<f32>>, ava
                 }
             }
         }
-        BoxKind::Container => Size::ZERO,
+        BoxKind::Container | BoxKind::Lines(_) => Size::ZERO,
     }
 }
 
@@ -612,10 +861,11 @@ pub fn build_and_layout(
     // flow: standards mode builds and lays out the tree itself
     if standards::on() {
         let (boxes, root) = standards::build_and_layout_std(dom, styles, root_style, eng, opts);
-        let (w, h) = (boxes[root].w, boxes[root].h);
-        return LayoutTree { boxes, root, width: w, height: h };
+        return finish(boxes, root);
     }
-    let mut b = Builder { dom, styles, eng, tree: TaffyTree::new(), boxes: vec![], images: HashMap::new() };
+    let mut b = Builder::new(dom, styles, eng);
+    b.view_h = opts.height;
+    b.levels = flow_levels(dom, styles);
     let mut rs = root_style.clone();
     rs.display = Display::Flex;
     rs.flex_direction = Some(taffy::FlexDirection::Column);
@@ -644,6 +894,11 @@ pub fn build_and_layout(
 
     let avail = Size { width: AvailableSpace::Definite(opts.width), height: opts.height.map(AvailableSpace::Definite).unwrap_or(AvailableSpace::MaxContent) };
     let root_node = b.boxes[root].node;
+    if !b.ifc.is_empty() {
+        // Something needs line boxes: the driver of standards mode lays the tree out (same boxes, same Taffy styles).
+        standards::layout_with_lines(&mut b, root, avail);
+        return finish(b.boxes, root);
+    }
     {
         let Builder { tree, boxes, eng, .. } = &mut b;
         tree.compute_layout_with_measure(root_node, avail, |inputs, _node, ctx, style| {
@@ -663,9 +918,8 @@ pub fn build_and_layout(
         .expect("layout");
     }
     for i in 0..b.boxes.len() {
-        #[cfg(feature = "table")]
-        if table::owned(i) {
-            continue; // table: boxes of a table's private tree are laid out by the table
+        if b.owned.contains(&i) {
+            continue; // laid out by the table that owns its tree
         }
         let l = *b.tree.layout(b.boxes[i].node).expect("layout");
         let bx = &mut b.boxes[i];
@@ -686,11 +940,20 @@ pub fn build_and_layout(
         crate::multicol::layout_passes(&mut host);
         crate::multicol::slice_all(host.boxes);
     }
-    let (w, h) = (b.boxes[root].w, b.boxes[root].h);
-    crate::borders::fix_fixed(&mut b.boxes, root, w, h); // borders: position:fixed
+    finish(b.boxes, root)
+}
+
+/// Last step of both modes: boxes that leave their line for the block around it, then `position:fixed`.
+fn finish(mut boxes: Vec<LBox>, root: usize) -> LayoutTree {
+    let (w, h) = (boxes[root].w, boxes[root].h);
+    let lines = boxes.iter().any(|b| matches!(b.kind, BoxKind::Lines(_)));
+    if lines {
+        standards::lift(&mut boxes, root);
+    }
+    crate::borders::fix_fixed(&mut boxes, root, w, h); // borders: position:fixed
     #[cfg(feature = "css-extra")]
-    crate::cssx::fix_fixed_in_transform(&mut b.boxes, root); // css-extra: transformed containing block
-    LayoutTree { boxes: b.boxes, root, width: w, height: h }
+    crate::cssx::fix_fixed_in_transform(&mut boxes, root); // css-extra: transformed containing block
+    LayoutTree { boxes, root, width: w, height: h, lines }
 }
 
 impl LayoutTree {
@@ -710,8 +973,18 @@ impl LayoutTree {
                 BoxKind::Image(d) => {
                     o["image"] = serde_json::json!(d.as_ref().map(|d| [d.w, d.h]));
                 }
+                BoxKind::Lines(text) => {
+                    o["text"] = serde_json::Value::String(text.to_string());
+                }
                 BoxKind::Svg(_) => {}
-                BoxKind::Container => {}
+                BoxKind::Container => {
+                    // An element with nothing but inline content reports its text either way.
+                    if let [only] = b.children[..] {
+                        if let BoxKind::Lines(text) = &t.boxes[only].kind {
+                            o["text"] = serde_json::Value::String(text.to_string());
+                        }
+                    }
+                }
             }
             if !b.children.is_empty() {
                 o["children"] = serde_json::Value::Array(b.children.iter().map(|&c| rec(t, c, ax, ay)).collect());

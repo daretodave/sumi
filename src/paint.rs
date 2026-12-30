@@ -37,6 +37,9 @@ pub fn render(tree: &mut LayoutTree, eng: &mut TextEngine, scale: f32) -> Option
     let ch = (tree.height * scale).ceil().max(1.0) as u32;
     let mut pm = Pixmap::new(cw, ch)?;
     let root = tree.root;
+    if tree.lines {
+        crate::layout::standards::snap(&mut tree.boxes, root, (0.0, 0.0), (0.0, 0.0), false, scale);
+    }
     let mut p = Painter { tree, eng, cw, ch, scale, images: HashMap::new(), x3: Default::default() };
     p.paint_box(root, &mut pm, Transform::from_scale(scale, scale), None, true);
     Some(pm)
@@ -839,8 +842,6 @@ fn draw_glyphs(lines: &[crate::text::LineInfo], runs: &[crate::text::Run], eng: 
             let Some(run) = runs.get(g.metadata) else { continue };
             let gx = g.x - line.x_shift + g.font_size * g.x_offset;
             let gy = line.baseline + g.y - g.font_size * g.y_offset;
-            #[cfg(feature = "text-extra")]
-            let gy = gy - run.style.tx2.as_deref().map_or(0.0, |t| t.raise); // text-extra: sub / sup / vertical-align in the default mode
             #[cfg(feature = "emoji")]
             if crate::emoji::draw_color_glyph(eng, g, target, ts.pre_translate(gx, gy), clip, force) {
                 continue; // emoji: COLR / bitmap color glyph

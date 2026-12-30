@@ -20,6 +20,21 @@ pub enum Display {
     Grid,
 }
 
+/// `vertical-align` of an inline-level box.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum VA {
+    Baseline,
+    Sub,
+    Super,
+    Top,
+    Bottom,
+    TextTop,
+    TextBottom,
+    Middle,
+    Len(f32),
+    Pct(f32),
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Position {
     Static,
@@ -151,6 +166,9 @@ pub struct Style {
     pub custom: Rc<HashMap<String, String>>,
     // ---- non-inherited
     pub display: Display,
+    /// The box is inline-level on the outside (`inline-block`, `inline-flex`, `inline-grid`): it sits in a line of text.
+    pub inline_level: bool,
+    pub valign: VA,
     pub position: Position,
     pub inset: [Len; 4], // top right bottom left
     pub width: Len,
@@ -217,7 +235,7 @@ pub struct Style {
     pub mcol: Option<Rc<crate::multicol::McolStyle>>,
     #[cfg(feature = "text-extra")]
     pub tx2: Option<Rc<crate::textx::Tx2>>, // text-extra: inherited
-    /// css-extra: overflow-clip-margin, inline-flex shrink-to-fit.
+    /// css-extra: overflow-clip-margin.
     #[cfg(feature = "css-extra")]
     pub cssx: Option<Rc<crate::cssx::CssxStyle>>,
 }
@@ -242,6 +260,8 @@ impl Default for Style {
             visible: true,
             custom: Rc::new(HashMap::new()),
             display: Display::Auto,
+            inline_level: false,
+            valign: VA::Baseline,
             position: Position::Static,
             inset: [Len::Auto; 4],
             width: Len::Auto,
@@ -325,7 +345,7 @@ impl Style {
             word_break: parent.word_break,
             overflow_wrap_break: parent.overflow_wrap_break,
             text_shadow: parent.text_shadow.clone(),
-            fx: parent.fx.clone(), // textfx:
+            tfx: parent.tfx.clone(), // textfx:
             #[cfg(feature = "text-extra")]
             tx2: crate::textx::inherit(&parent.tx2), // text-extra:
             visible: parent.visible,
@@ -361,19 +381,14 @@ fn ua_css(tag: &str) -> &'static str {
         "h5" => "font-size:13px;font-weight:700;margin:22px 0",
         "h6" => "font-size:11px;font-weight:700;margin:24px 0",
         "p" => "margin:16px 0",
-        #[cfg(feature = "text-extra")]
-        "sup" => "font-size:83.33%;vertical-align:super", // text-extra: raised in the default mode too
-        #[cfg(feature = "text-extra")]
+        "sup" => "font-size:83.33%;vertical-align:super",
         "sub" => "font-size:83.33%;vertical-align:sub",
         "b" | "strong" => "font-weight:700",
         "i" | "em" | "cite" | "dfn" => "font-style:italic",
         "u" | "a" | "ins" => "text-decoration:underline",
         "s" | "del" | "strike" => "text-decoration:line-through",
         "ul" | "ol" => "margin:16px 0;padding-left:24px",
-        #[cfg(not(feature = "text-extra"))]
-        "small" | "sup" | "sub" => "font-size:83.33%", // textfx: relative, sup/sub shrink (no raise yet)
-        #[cfg(feature = "text-extra")]
-        "small" => "font-size:83.33%",
+        "small" => "font-size:83.33%", // textfx: relative
         "mark" => "background-color:#ff0;color:#000",
         "code" | "kbd" | "samp" | "tt" => "font-family:monospace",
         "pre" => "font-family:monospace;white-space:pre;margin:16px 0",
@@ -544,11 +559,16 @@ fn compute_element(cx: &StyleCtx, id: NodeId, parent: &Style) -> Style {
         }
     }
     values::record(dom, id, &style);
-    // flow: record display / vertical-align / list-style for standards mode
+    // flow: record display / list-style for standards mode
     if crate::layout::standards::on() {
-        crate::layout::standards::record(id, dom.nodes[id].parent, &resolved, &lctx);
+        crate::layout::standards::record(id, dom.nodes[id].parent, &resolved);
         #[cfg(feature = "text-extra")]
         crate::textx::list_marker(dom, id, &mut style, crate::layout::standards::is_list_item(id)); // text-extra: list markers
+    }
+    // A decoration is drawn by the element that declares it and does not reach into atomic inlines (an inline-block in a link).
+    if style.inline_level && !resolved.iter().any(|(n, _)| n.starts_with("text-decoration")) {
+        style.text_deco = TextDeco::default();
+        style.tfx.overline = false;
     }
     crate::borders::finish(&mut style); // borders: late-bound currentcolor
     #[cfg(feature = "table")]
@@ -946,6 +966,24 @@ fn apply(s: &mut Style, name: &str, value: &str, lctx: &LenCtx) {
                 "block" | "inline-block" | "-webkit-box" | "flow-root" | "list-item" | "table" | "contents" => Display::Block,
                 _ => return,
             };
+            s.inline_level = lv.starts_with("inline-");
+        }
+        "vertical-align" => {
+            s.valign = match lv.as_str() {
+                "baseline" => VA::Baseline,
+                "sub" => VA::Sub,
+                "super" => VA::Super,
+                "top" => VA::Top,
+                "bottom" => VA::Bottom,
+                "text-top" => VA::TextTop,
+                "text-bottom" => VA::TextBottom,
+                "middle" => VA::Middle,
+                _ => match len(v) {
+                    Some(Len::Px(p)) => VA::Len(p),
+                    Some(Len::Pct(p)) => VA::Pct(p),
+                    _ => return,
+                },
+            }
         }
         "position" => {
             s.position = match lv.as_str() {

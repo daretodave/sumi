@@ -1584,6 +1584,8 @@ dependencies = [
  "serde_json",
  "taffy",
  "tiny-skia",
+ "unicode-bidi",
+ "unicode-linebreak",
 ]
 
 [[package]]
