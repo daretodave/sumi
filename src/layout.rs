@@ -250,7 +250,8 @@ fn beside_text(dom: &Dom, styles: &[Option<Rc<Style>>], id: NodeId) -> bool {
         },
         _ => None,
     };
-    kids[..at].iter().rev().find_map(|c| text(&c)) == Some(true) || kids[at + 1..].iter().find_map(|c| text(&c)) == Some(true)
+    // (Not too far away: every image in a long row asks.)
+    kids[..at].iter().rev().take(50).find_map(|c| text(&c)) == Some(true) || kids[at + 1..].iter().take(50).find_map(|c| text(&c)) == Some(true)
 }
 
 /// The default mode's flow level of an element by itself. The author's `display` decides; only without one does the tag:
@@ -319,7 +320,12 @@ pub fn split_inlines(dom: &mut Dom, styles: &mut Vec<Option<Rc<Style>>>) {
             && styles[i].as_ref().is_some_and(|s| s.opacity >= 1.0 && s.fx.is_none() && !(s.is_positioned() && holds_out(dom, styles, &lv, i)))
             && !dom.nodes[i].parent.and_then(|p| styles[p].as_ref()).is_some_and(|p| holds_items(p))
     });
+    // Every cut makes a new element. With many nested tags around many blocks the rest stays in one piece, as a block.
+    let limit = 4 * dom.nodes.len() + 1000;
     for id in order {
+        if dom.nodes.len() > limit {
+            break;
+        }
         let (Some(up), Some(style)) = (dom.nodes[id].parent, styles[id].clone()) else { continue };
         // runs of inline content (Ok) with the blocks (Err) between them
         let mut parts: Vec<Result<Vec<NodeId>, NodeId>> = vec![Ok(vec![])];
@@ -518,8 +524,8 @@ impl<'a> Builder<'a> {
     /// Whether an element's height is settled by the layout around it, so that percentages of it count once that is done: a
     /// stretched flex or grid item, a box held at its top and bottom, a box with an aspect ratio.
     fn settled_height(&self, id: NodeId) -> bool {
-        if self.definite_height(id).is_some() {
-            return true;
+        if self.dom.tag(id).is_none_or(|t| t == "html" && !standards::on()) {
+            return self.view_h.is_some();
         }
         let (Some(s), Some(up)) = (self.style_of(id), self.dom.nodes[id].parent) else { return false };
         match s.height {

@@ -69,7 +69,11 @@ pub fn set_on(v: bool) {
 
 #[cfg(feature = "text-extra")]
 pub fn is_list_item(id: NodeId) -> bool {
-    side(id).disp == SD::ListItem
+    disp(id) == SD::ListItem
+}
+
+fn disp(id: NodeId) -> SD {
+    SIDE.with(|s| s.borrow().get(&id).map_or(SD::Inline, |s| s.disp))
 }
 
 fn side(id: NodeId) -> Side {
@@ -455,13 +459,13 @@ impl<'a> Lines<'a> for Builder<'a> {
 
 /// `display:contents`: the element makes no box, its children take its place.
 pub(super) fn is_contents(id: NodeId) -> bool {
-    side(id).disp == SD::Contents
+    disp(id) == SD::Contents
 }
 
 /// Standards mode's flow level of an element by itself (see `layout::levels`).
 pub(super) fn own_level(dom: &Dom, styles: &[Option<Rc<Style>>], id: NodeId) -> Level {
     let (Some(tag), Some(st)) = (dom.tag(id), styles[id].as_ref()) else { return Level::Skip };
-    let disp = side(id).disp;
+    let disp = disp(id);
     if SKIP_TAGS.contains(&tag) || matches!(disp, SD::None | SD::Contents) {
         return Level::Skip;
     }
@@ -538,7 +542,7 @@ impl<'a> Sd<'a> {
     fn flatten(&self, ids: &[NodeId]) -> Vec<NodeId> {
         let mut out = vec![];
         for &i in ids {
-            if matches!(self.b.dom.nodes[i].kind, NodeKind::Element { .. }) && side(i).disp == SD::Contents && !self.skipped(i) {
+            if matches!(self.b.dom.nodes[i].kind, NodeKind::Element { .. }) && disp(i) == SD::Contents && !self.skipped(i) {
                 let kids = self.b.dom.nodes[i].children.clone();
                 out.extend(self.flatten(&kids));
             } else {
@@ -550,7 +554,7 @@ impl<'a> Sd<'a> {
 
     fn skipped(&self, id: NodeId) -> bool {
         match self.b.dom.tag(id) {
-            Some(t) => SKIP_TAGS.contains(&t) || side(id).disp == SD::None || self.b.styles[id].is_none(),
+            Some(t) => SKIP_TAGS.contains(&t) || disp(id) == SD::None || self.b.styles[id].is_none(),
             None => false,
         }
     }
@@ -640,7 +644,7 @@ impl<'a> Sd<'a> {
             self.members.last_mut().expect("members").push(i);
             return Some(i);
         }
-        let sd = side(id).disp;
+        let sd = disp(id);
         let kids = self.b.dom.nodes[id].children.clone();
         match sd {
             SD::Flex | SD::InlineFlex | SD::Grid | SD::InlineGrid => {
@@ -2071,11 +2075,8 @@ fn place_out(cx: &mut Cx, stand_in: usize, [x0, y0, x1, y1]: [f32; 4], at: (f32,
     cx.detached.insert(stand_in, det);
 }
 
-fn add_markers(lis: Vec<(usize, NodeId)>, cx: &mut Cx, root_members: &[usize]) {
+fn add_markers(lis: Vec<(usize, NodeId)>, cx: &mut Cx) {
     for (bi, id) in lis {
-        if !root_members.contains(&bi) {
-            continue;
-        }
         let Some(style) = cx.b.styles[id].clone() else { continue };
         #[allow(unused_mut)]
         let mut kind = side(id).list;
@@ -2139,7 +2140,7 @@ fn add_markers(lis: Vec<(usize, NodeId)>, cx: &mut Cx, root_members: &[usize]) {
                             start = s;
                         }
                         for &sib in &dom.nodes[p].children {
-                            if dom.tag(sib).is_some() && side(sib).disp == SD::ListItem {
+                            if dom.tag(sib).is_some() && disp(sib) == SD::ListItem {
                                 n += 1;
                             }
                             if sib == id {
@@ -2256,7 +2257,7 @@ pub fn build_and_layout_std(dom: &Dom, styles: &[Option<Rc<Style>>], root_style:
         crate::multicol::layout_passes(&mut host);
     }
     let lis = std::mem::take(&mut sd.lis);
-    add_markers(lis, &mut cx, &members);
+    add_markers(lis, &mut cx);
     #[cfg(feature = "multicol")]
     crate::multicol::slice_all(&mut cx.b.boxes); // multicol: split the flows into columns
     let boxes = std::mem::take(&mut cx.b.boxes);
@@ -2310,8 +2311,9 @@ impl crate::multicol::Host for McHost<'_, '_, '_> {
     }
     fn run(&mut self) {
         run_tree(self.cx, self.top, self.root, self.avail);
-        // The lines get new boxes.
+        // The lines get new boxes. Some lines may not be set again: those of a box that an ellipsis hides now.
         self.cx.b.boxes.truncate(self.base);
+        self.cx.b.boxes.iter_mut().filter(|b| matches!(b.kind, BoxKind::Lines(_))).for_each(|b| b.children.clear());
         self.cx.laid.values_mut().for_each(|l| l.done = None);
         read_members(self.cx, self.top, self.members);
         finalize_members(self.cx, self.members);
@@ -2324,18 +2326,22 @@ fn indent_ranges(atoms: &[Atom], width: Option<f32>, tx: &crate::textx::Tx2) -> 
     let (mut out, mut offs) = (vec![], vec![]);
     let (mut pos, mut first) = (0usize, true);
     while pos < atoms.len() || out.is_empty() {
-        let indented = first != tx.hanging;
-        let o = if indented { ind } else { 0.0 };
-        let w = width.map(|w| (w - o).max(1.0));
-        let (s, e) = break_lines(&atoms[pos..], w).first().copied().unwrap_or((0, 0));
-        out.push((pos + s, pos + e));
-        offs.push(o);
-        let br = e > 0 && atoms[pos + e - 1].kind == AtomKind::Br;
-        first = tx.each_line && br;
-        if e == 0 {
+        let o = if first != tx.hanging { ind } else { 0.0 };
+        let lines = break_lines(&atoms[pos..], width.map(|w| (w - o).max(1.0)));
+        let (from, alone) = (pos, first);
+        for &(s, e) in lines.iter().chain(lines.is_empty().then_some(&(0, 0))) {
+            out.push((from + s, from + e));
+            offs.push(o);
+            pos = from + e;
+            first = tx.each_line && e > 0 && atoms[pos - 1].kind == AtomKind::Br;
+            // The first line has a width of its own; all lines after it share one.
+            if alone || first {
+                break;
+            }
+        }
+        if pos == from {
             break;
         }
-        pos += e;
     }
     (out, offs)
 }

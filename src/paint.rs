@@ -165,7 +165,8 @@ fn device_bounds(ts: Transform, x: f32, y: f32, w: f32, h: f32, cw: u32, ch: u32
         x1 = x1.min(cw as i32);
         y1 = y1.min(ch as i32);
     }
-    if x1 <= x0 || y1 <= y0 || (x1 - x0) as i64 * (y1 - y0) as i64 > 48_000_000 {
+    let (dw, dh) = (x1 as i64 - x0 as i64, y1 as i64 - y0 as i64);
+    if dw <= 0 || dh <= 0 || dw.saturating_mul(dh) > 48_000_000 {
         return None;
     }
     Some((x0, y0, (x1 - x0) as u32, (y1 - y0) as u32))

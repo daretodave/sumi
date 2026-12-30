@@ -47,6 +47,7 @@ impl Run for Cx<'_, '_> {
             let Ok(l) = tree.layout(self.b.boxes[i].node) else { continue };
             let l = *l;
             let bx = &mut self.b.boxes[i];
+            bx.exact_w = tree.unrounded_layout(bx.node).size.width;
             bx.x = l.location.x;
             bx.y = l.location.y;
             bx.w = l.size.width;

@@ -331,3 +331,27 @@ both('a picture of percentage width keeps its proportions in a box that shrinks 
   const img = byTag(box(`<div><div style="display:inline-block"><img src="${src}" style="display:block;width:100%;height:150px"></div></div>`, m), 'img');
   t.assert.deepEqual([img.width, img.height], [225, 150]);
 });
+
+test('standards mode: lists inside an inline-block or a table cell have their markers', (t) => {
+  const markers = (html) => find(box(html, { standards: true }), (n) => n.tag === '#marker').length;
+  t.assert.equal(markers('<div style="display:inline-block"><ul><li>a<li>b</ul></div> after'), 2);
+  if (tables()) t.assert.equal(markers('<table><tr><td><ol><li>a<li>b<li>c</ol></td><td>x</td></tr></table>'), 3);
+});
+
+both('table cells of a fractional width do not wrap once more than measured', (t, m, render) => {
+  if (!tables()) return t.skip('table feature not compiled in');
+  for (const text of ['quick fox evening', '<span style="display:inline-block">quick</span> fox evening']) {
+    const png = render(`<table cellpadding="0" style="border-spacing:0;width:400px;table-layout:fixed"><tr>${`<td style="padding:0">${text}</td>`.repeat(3)}</tr></table>`, { width: 400 });
+    let over = 0;
+    for (let y = 24; y < 40; y++) for (let x = 0; x < 399; x++) if (px(png, x, y)[0] < 200) over++;
+    t.assert.equal(over, 0);
+  }
+});
+
+both('absurd lengths do not take the process down', (t, m) => {
+  for (const v of ['1e6px', '1e9px', '1e30px', '-1e30px']) {
+    for (const css of [`filter:blur(1px);margin-top:${v}`, `width:${v};height:${v}`, `font-size:${v}`, `border:${v} solid red`, `box-shadow:0 0 ${v} ${v} red`]) {
+      try { sumi.renderSync(`<div style="filter:blur(1px)">a<div style="${css}">b</div></div>`, { width: 90, height: 60, ...m }); } catch (e) { t.assert.match(e.message, /sumi/); }
+    }
+  }
+});

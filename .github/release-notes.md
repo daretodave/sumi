@@ -25,7 +25,9 @@ One thing to know: as in browsers, `width` and `height` do nothing on `display: 
 
 - A few thousand unclosed tags could crash the process, in both modes. Nesting is now capped at 512 levels, like in Chrome.
 - `standards: true` took exponential time on nested inline elements: 22 nested `<b>` took 3 seconds.
-- In columns of a fractional width (three `flex: 1` in 400px) a paragraph could wrap once more than it was measured for and run into what follows.
+- In flex columns and table cells of a fractional width (three `flex: 1` in 400px) a paragraph could wrap once more than it was measured for and run into what follows.
+- `standards: true`: lists inside table cells and inline-blocks had no bullets and numbers.
+- A length like `1e30px` together with `filter` could end the whole process.
 - A check box beside a long label in a flex row was squeezed to a sliver. With `standards: true` the same happened to any `inline-block` in a flex row.
 - `align-items: baseline` aligns the text of flex and grid items (a big number and its unit). It used to align their bottom edges.
 - `font-size: 0` on a parent takes away the gaps between inline-blocks.

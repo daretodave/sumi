@@ -412,7 +412,9 @@ fn nesting(boxes: &[LBox], plans: &[Plan]) -> Vec<usize> {
     let mut parent = vec![usize::MAX; boxes.len()];
     for (i, b) in boxes.iter().enumerate() {
         for &c in &b.children {
-            parent[c] = i;
+            if let Some(p) = parent.get_mut(c) {
+                *p = i;
+            }
         }
     }
     let containers: std::collections::HashSet<usize> = plans.iter().map(|p| p.container).collect();

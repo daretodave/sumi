@@ -25,6 +25,16 @@ for (const [mode, opts] of [['default', {}], ['standards', { standards: true }]]
     t.assert.ok(isWhite(px(p, 50, 60)), 'balanced: nothing below the first row');
   });
 
+  test(`multicol (${mode}): boxes hidden by an ellipsis survive the relayout`, (t) => {
+    const ib = '<b style="display:inline-block">x <i style="padding:1px">y</i></b>';
+    for (const words of [2, 6, 12]) {
+      for (const line of ['white-space:nowrap;overflow:hidden;text-overflow:ellipsis', '-webkit-line-clamp:2;overflow:hidden']) {
+        const p = `<div style="${line}">${'word '.repeat(words)}${ib} ${'more '.repeat(words)}${ib}</div>`;
+        t.assert.ok(render(`<div style="columns:2">${p}<div style="columns:2">${p}</div></div>`, '', opts, 400).width === 400);
+      }
+    }
+  });
+
   test(`multicol (${mode}): column-gap still separates flex and grid items`, (t) => {
     for (const box of ['display:flex;column-gap:20px', 'display:grid;grid-template-columns:40px 40px;column-gap:20px', 'display:flex;gap:4px;column-gap:20px']) {
       const p = render(`<div style="${box}"><div style="width:40px;height:20px;background:#f00"></div><div style="width:40px;height:20px;background:#00f"></div></div>`, '', opts);
