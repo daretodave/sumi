@@ -287,8 +287,6 @@ pub(super) struct IfcData {
     rtl: bool,
     /// Sizes may be fractions of a pixel (the context stands in a line itself).
     exact: bool,
-    /// The plain text, for `layout()`.
-    text: Rc<str>,
     strut: Mt,
     align: TextAlign,
     fit: Fit,
@@ -754,8 +752,8 @@ pub(super) fn make_ifc<'a, H: Lines<'a>>(h: &mut H, parent: &Rc<Style>, ids: &[N
     // Without an explicit alignment a right-to-left paragraph starts at the right.
     let align = if rtl && parent.text_align == TextAlign::Left { TextAlign::Right } else { parent.text_align };
     let exact = b.own.last() == Some(&true);
-    let idx = h.leaf(Rc::new(Style::inherit_from(parent)), text.clone());
-    let data = IfcData { items: col.items, atoms: col.atoms, boxes: col.boxes, atomics: col.atomics, outs: col.outs, hollow, rtl, exact, text, strut, align, fit, cache: None, #[cfg(feature = "text-extra")] tx2: parent.tx2.clone() };
+    let idx = h.leaf(Rc::new(Style::inherit_from(parent)), text);
+    let data = IfcData { items: col.items, atoms: col.atoms, boxes: col.boxes, atomics: col.atomics, outs: col.outs, hollow, rtl, exact, strut, align, fit, cache: None, #[cfg(feature = "text-extra")] tx2: parent.tx2.clone() };
     h.b().ifc.insert(idx, data);
     Some(idx)
 }
