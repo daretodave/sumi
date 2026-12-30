@@ -152,7 +152,10 @@ pub fn apply(s: &mut Style, name: &str, value: &str, lctx: &LenCtx) -> bool {
         }
         "column-count" => m.count = if v == "auto" { None } else { parse_count(&v) },
         "column-width" => m.width = if v == "auto" { None } else { px(parse_len(&v, lctx)) },
-        "column-gap" => m.gap = if v == "normal" { None } else { px(parse_len(&v, lctx)) },
+        "column-gap" => {
+            consumed = false; // flex and grid have it too
+            m.gap = if v == "normal" { None } else { px(parse_len(&v, lctx)) };
+        }
         "gap" | "grid-gap" => {
             // `gap: <row> <column>?`: only the column part matters here; the normal handler still runs.
             consumed = false;

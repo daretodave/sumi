@@ -32,6 +32,7 @@ One thing to know: as in browsers, `width` and `height` do nothing on `display: 
 - `-webkit-text-stroke`, decoration styles and font features now reach child elements.
 - `visibility: hidden` on a `<span>` in a plain paragraph, and indentation in `<pre>`, were lost in the default mode.
 - `&#146;` and other references between 128 and 159 give the characters a browser shows.
+- Full tier: `column-gap` had no effect on flex and grid containers, and `columns` with `gap` drew no columns.
 - Full tier: a crash with `columns` in a table cell and with a float beside a table; `vertical-align: middle` moved the text inside table cells and badges.
 
 **What looks different after upgrading**

@@ -25,6 +25,21 @@ for (const [mode, opts] of [['default', {}], ['standards', { standards: true }]]
     t.assert.ok(isWhite(px(p, 50, 60)), 'balanced: nothing below the first row');
   });
 
+  test(`multicol (${mode}): column-gap still separates flex and grid items`, (t) => {
+    for (const box of ['display:flex;column-gap:20px', 'display:grid;grid-template-columns:40px 40px;column-gap:20px', 'display:flex;gap:4px;column-gap:20px']) {
+      const p = render(`<div style="${box}"><div style="width:40px;height:20px;background:#f00"></div><div style="width:40px;height:20px;background:#00f"></div></div>`, '', opts);
+      t.assert.deepEqual([px(p, 20, 10), px(p, 80, 10)], [R, Bl], box);
+      t.assert.ok(isWhite(px(p, 50, 10)), box);
+    }
+  });
+
+  test(`multicol (${mode}): gap is the space between columns`, (t) => {
+    if (!hasMulticol) return t.skip('multicol feature not compiled in');
+    const p = render(`<div style="columns:2;gap:20px">${blk('#f00')}${blk('#00f')}</div>`, '', opts);
+    t.assert.deepEqual([px(p, 70, 20), px(p, 230, 20)], [R, Bl]);
+    t.assert.ok(isWhite(px(p, 150, 20)));
+  });
+
   test(`multicol (${mode}): column-gap and column-rule`, (t) => {
     if (!hasMulticol) return t.skip('multicol feature not compiled in');
     const p = render(`<div style="columns:2;column-gap:20px;column-rule:4px solid #00f">${blk('#f00')}${blk('#f00')}</div>`, '', opts);

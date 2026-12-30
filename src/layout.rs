@@ -226,6 +226,10 @@ fn skips(dom: &Dom, styles: &[Option<Rc<Style>>], id: NodeId) -> bool {
 
 /// The author made this element a flex or grid container: its children are items, whatever their own `display`.
 fn holds_items(s: &Style) -> bool {
+    #[cfg(feature = "multicol")]
+    if s.display == Display::Auto && crate::multicol::is_container(s) {
+        return false; // multicol: `gap` is the space between its columns
+    }
     matches!(s.display, Display::Flex | Display::Grid) || (s.display == Display::Auto && s.flex_props_set)
 }
 
