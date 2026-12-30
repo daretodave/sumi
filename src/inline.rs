@@ -154,47 +154,48 @@ pub fn split_long<'t>(atoms: Vec<Atom>, avail: f32, offsets: impl Fn(usize) -> O
 }
 
 /// Greedy line breaking. Returns atom ranges per line; a hard break `Br` atom ends its line (and is included).
+/// The end of an inline box (`End`) always stays with what stands before it.
 pub fn break_lines(atoms: &[Atom], avail: Option<f32>) -> Vec<(usize, usize)> {
     let solid = |a: &Atom| a.w > 0.0 || matches!(a.kind, AtomKind::Atomic(_));
+    let ends = |i: usize| matches!(atoms.get(i).map(|a| a.kind), Some(AtomKind::End(_)));
     let mut lines = vec![];
     let mut start = 0usize;
     let mut x = 0.0f32;
     let mut has_content = false;
     let mut last_brk: Option<usize> = None;
+    let mut may_break = false; // after the last atom, not counting the box ends since
     let mut i = 0;
     while i < atoms.len() {
         let a = atoms[i];
         if a.kind == AtomKind::Br {
-            lines.push((start, i + 1));
-            start = i + 1;
-            x = 0.0;
-            has_content = false;
-            last_brk = None;
             i += 1;
+            while ends(i) {
+                i += 1;
+            }
+            lines.push((start, i));
+            (start, x, has_content, last_brk, may_break) = (i, 0.0, false, None, false);
             continue;
         }
         let lead = !has_content && a.w == 0.0 && matches!(a.kind, AtomKind::Text { .. });
-        if let Some(av) = avail {
+        if let (Some(av), Some(b)) = (avail, last_brk) {
             if has_content && x + a.w > av + 0.01 {
-                if let Some(mut b) = last_brk {
-                    while b < i && matches!(atoms[b].kind, AtomKind::End(_)) {
-                        b += 1;
-                    }
-                    lines.push((start, b));
-                    start = b;
-                    x = atoms[b..i].iter().map(|p| p.w + p.sp).sum();
-                    has_content = atoms[b..i].iter().any(solid);
-                    last_brk = None;
-                    continue;
-                }
+                lines.push((start, b));
+                start = b;
+                x = atoms[b..i].iter().map(|p| p.w + p.sp).sum();
+                has_content = atoms[b..i].iter().any(solid);
+                last_brk = None;
+                continue;
             }
         }
-        if a.brk && avail.is_none_or(|av| a.hyphen == 0.0 || x + a.w + a.hyphen <= av + 0.01) {
-            last_brk = Some(i + 1);
+        if !ends(i) {
+            may_break = a.brk && avail.is_none_or(|av| a.hyphen == 0.0 || x + a.w + a.hyphen <= av + 0.01);
         }
         x += a.w + if lead { 0.0 } else { a.sp };
         has_content |= solid(&a);
         i += 1;
+        if may_break && !ends(i) {
+            last_brk = Some(i);
+        }
     }
     if start < atoms.len() || lines.is_empty() {
         lines.push((start, atoms.len()));

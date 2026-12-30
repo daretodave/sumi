@@ -493,8 +493,11 @@ fn chunk_w(atoms: &[Atom], start: usize) -> f32 {
 /// Like `inline::break_lines` but every line has its own x offset, width and top. `slot(y, need)` returns
 /// (x, w, y) of the first place at or below `y` where `need` px (the first unbreakable chunk) fit.
 pub fn break_lines_slots(atoms: &[Atom], slot: &mut dyn FnMut(f32, f32) -> (f32, f32, f32), est: &dyn Fn(&[Atom]) -> f32) -> Vec<LineSlot> {
+    let solid = |a: &Atom| a.w > 0.0 || matches!(a.kind, AtomKind::Atomic(_));
+    let ends = |i: usize| matches!(atoms.get(i).map(|a| a.kind), Some(AtomKind::End(_)));
     let mut lines: Vec<LineSlot> = vec![];
     let mut start = 0usize;
+    let (mut has_content, mut may_break) = (false, false);
     let (mut sx, mut sw, mut sy) = slot(0.0, chunk_w(atoms, 0));
     let mut x = 0.0f32;
     let mut last_brk: Option<usize> = None;
@@ -514,30 +517,33 @@ pub fn break_lines_slots(atoms: &[Atom], slot: &mut dyn FnMut(f32, f32) -> (f32,
     while i < atoms.len() {
         let a = atoms[i];
         if a.kind == AtomKind::Br {
-            push!(i + 1);
-            x = 0.0;
-            last_brk = None;
             i += 1;
+            while ends(i) {
+                i += 1;
+            }
+            push!(i);
+            (x, has_content, last_brk, may_break) = (0.0, false, None, false);
             continue;
         }
-        let has_content = atoms[start..i].iter().any(|p| p.w > 0.0 || matches!(p.kind, AtomKind::Atomic(_)));
         let lead = !has_content && a.w == 0.0 && matches!(a.kind, AtomKind::Text { .. });
         if has_content && x + a.w > sw + 0.01 {
-            if let Some(mut b) = last_brk {
-                while b < i && matches!(atoms[b].kind, AtomKind::End(_)) {
-                    b += 1;
-                }
+            if let Some(b) = last_brk {
                 push!(b);
                 x = atoms[b..i].iter().map(|p| p.w + p.sp).sum();
+                has_content = atoms[b..i].iter().any(solid);
                 last_brk = None;
                 continue;
             }
         }
-        x += a.w + if lead { 0.0 } else { a.sp };
-        if a.brk {
-            last_brk = Some(i + 1);
+        if !ends(i) {
+            may_break = a.brk;
         }
+        x += a.w + if lead { 0.0 } else { a.sp };
+        has_content |= solid(&a);
         i += 1;
+        if may_break && !ends(i) {
+            last_brk = Some(i);
+        }
     }
     if start < atoms.len() || lines.is_empty() {
         lines.push(LineSlot { start, end: atoms.len(), x: sx, w: sw, y: sy });
