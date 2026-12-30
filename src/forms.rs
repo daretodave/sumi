@@ -9,9 +9,10 @@
 
 use crate::css::{parse_color, parse_declarations, Declaration, Len, Rgba, Stylesheet};
 use crate::html::{Dom, Node, NodeId, NodeKind};
+use crate::layout::LayoutTree;
 use crate::paint::{rect_path, rrect_path, solid};
 use crate::selectors::matches_selector;
-use crate::style::Style;
+use crate::style::{substitute_vars, Style};
 use std::collections::HashMap;
 use tiny_skia::{FillRule, Mask, PathBuilder, Pixmap, Stroke, Transform};
 
@@ -163,15 +164,16 @@ pub fn expand(dom: &mut Dom, sheet: &Stylesheet, standards: bool) {
         }
         // Default mode: auto-width controls are block flex items; keep them shrink-to-fit unless the parent is an explicit flex/grid box.
         if !standards {
-            let explicit = dom.nodes[id].parent.is_some_and(|p| {
-                let pd = declared(dom, sheet, p);
-                matches!(last(&pd, "display").map(|s| s.trim()), Some(x) if x.contains("flex") || x.contains("grid"))
-                    || last(&pd, "align-items").is_some()
-                    || last(&pd, "flex-direction").is_some()
-            });
+            let pd = dom.nodes[id].parent.map(|p| declared(dom, sheet, p)).unwrap_or_default();
+            let explicit = matches!(last(&pd, "display").map(|s| s.trim()), Some(x) if x.contains("flex") || x.contains("grid"))
+                || last(&pd, "align-items").is_some()
+                || last(&pd, "flex-direction").is_some();
+            // With these alone the parent stacks its children as items, too.
+            let stacks = ["gap", "row-gap", "column-gap", "justify-content", "flex-wrap", "flex-flow"].iter().any(|n| last(&pd, n).is_some());
             // In a line of text a control shrinks to fit by itself.
-            let blocky = last(&d, "display").is_some_and(|v| !v.trim().starts_with("inline")) || d.iter().any(|(n, _)| matches!(n.as_str(), "flex" | "flex-grow"));
-            if !explicit && blocky {
+            let blocky = last(&d, "display").is_some_and(|v| !v.trim().starts_with("inline"))
+                || d.iter().any(|(n, v)| matches!(n.as_str(), "flex" | "flex-grow") || (n.starts_with("margin") && v.contains("auto")));
+            if !explicit && (blocky || stacks) {
                 set_attr(dom, id, "data-sumi-ss", "1");
             }
         }
@@ -329,8 +331,8 @@ fn time_12(v: &str) -> Option<String> {
 
 fn expand_button(dom: &mut Dom, id: NodeId, d: &[(String, String)]) {
     set_attr(dom, id, "data-sumi-f", "button");
-    if last(d, "display").is_some() {
-        return; // the author lays the contents out (flex / grid)
+    if last(d, "display").is_some_and(|v| v.contains("flex") || v.contains("grid")) {
+        return; // the author lays the contents out
     }
     // Inline content flows inside one centered block, which the button centers vertically.
     set_attr(dom, id, "data-sumi-bw", "1");
@@ -679,13 +681,11 @@ fn root_css(dom: &Dom, id: NodeId, tag: &str) -> String {
             s.push_str(&format!("box-sizing:border-box;margin:0;background-color:{};color:{};{}", if disabled { "rgba(239,239,239,0.3)" } else { "#fff" }, if disabled { "rgba(16,16,16,0.3)" } else { "#000" }, fs));
             match list {
                 None => {
-                    s.push_str("display:inline-flex;align-items:center;");
-                    s.push_str(&format!("border:1px solid {border_c};padding:1px 4px;"));
+                    // Room around the value and for the arrow comes on top of the author's padding.
+                    s.push_str("display:inline-flex;align-items:center;position:relative;");
+                    s.push_str(&format!("border:1px solid {border_c};padding:0;"));
                     if !styled {
                         s.push_str("border-radius:2px;");
-                    }
-                    if none {
-                        s.push_str("padding:1px 4px;");
                     }
                 }
                 Some(n) => {
@@ -792,9 +792,12 @@ fn part_css(dom: &Dom, id: NodeId, tag: &str) -> String {
             "display:block;background-color:#efefef;border:1px solid #767676;border-radius:3px;padding:1.5px 6px !important;margin:0 4px 0 0 !important;box-sizing:border-box !important;{FONT}"
         ),
         "sumi-ft" => "display:block;margin:0 !important;padding:0 !important".into(),
-        "sumi-sv" => "display:grid;flex:1 1 auto;min-width:0;margin:0 !important;padding:0 !important;box-sizing:border-box !important".into(),
+        "sumi-sv" => {
+            let room = if rootd("data-sumi-n") { "0" } else { "1px 18px 1px 4px" };
+            format!("display:grid;flex:1 1 auto;min-width:0;margin:0 !important;padding:{room} !important;box-sizing:border-box !important")
+        }
         "sumi-so" => "display:block;grid-row:1;grid-column:1;white-space:pre;margin:0 !important;padding:0 !important;box-sizing:border-box !important".into(),
-        "sumi-arrow" => "display:block;flex:none;width:6px;height:6px;margin:-2px 2px 0 6px !important;padding:0 !important;box-sizing:border-box !important;border:solid #101010;border-width:0 2px 2px 0;transform:rotate(45deg)".into(),
+        "sumi-arrow" => "display:block;position:absolute;right:6px;top:50%;width:6px;height:6px;margin:-5px 0 0 0 !important;padding:0 !important;box-sizing:border-box !important;border:solid #101010;border-width:0 2px 2px 0;transform:rotate(45deg)".into(),
         "sumi-lb" => "display:flex;flex-direction:column;margin:0 !important;padding:0 !important;box-sizing:border-box !important;overflow:hidden".into(),
         "sumi-opt" => "display:block;height:17px;flex:none;padding:0 2px 1px 2px !important;margin:0 !important;white-space:pre;box-sizing:border-box !important".into(),
         "sumi-opt-sel" => "display:block;height:17px;flex:none;padding:0 2px 1px 2px !important;margin:0 !important;white-space:pre;background-color:#cecece;box-sizing:border-box !important".into(),
@@ -830,11 +833,11 @@ fn part_css(dom: &Dom, id: NodeId, tag: &str) -> String {
                 "display:block;position:absolute;left:1px;top:.3em;width:0;height:0;margin:0 !important;padding:0 !important;box-sizing:content-box !important;border-style:solid;border-width:4.5px 0 4.5px 8px;border-color:transparent transparent transparent #000".into()
             }
         }
-        "sumi-bc" => "display:block;text-align:center;margin:0 !important;padding:0 !important".into(),
+        "sumi-bc" => "display:block;align-self:stretch;margin:0 !important;padding:0 !important".into(),
         "sumi-dc" => "display:block;margin:0 !important;padding:0 !important".into(),
         "sumi-fh" => "display:flex;align-items:center;margin-left:-2px !important;margin-right:-2px !important;padding:0 !important;box-sizing:border-box !important".into(),
-        "sumi-fl" => "display:block;width:14px;flex:none;height:0;margin:0 !important;padding:0 !important;box-sizing:border-box !important".into(),
-        "sumi-fr" => "display:block;flex:1;height:0;margin:0 !important;padding:0 !important;box-sizing:border-box !important".into(),
+        "sumi-fl" => "display:block;visibility:hidden;width:14px;flex:none;height:0;margin:0 !important;padding:0 !important;box-sizing:border-box !important".into(),
+        "sumi-fr" => "display:block;visibility:hidden;flex:1;height:0;margin:0 !important;padding:0 !important;box-sizing:border-box !important".into(),
         _ => String::new(),
     }
 }
@@ -857,6 +860,59 @@ pub struct Native {
     pub size: f32,
 }
 
+/// `display` only says how a control stands among its neighbors. Its value, arrow and icon stay in a row, whatever it is.
+pub fn outer_display(mut decls: Vec<(String, String)>, dom: &Dom, id: NodeId) -> Vec<(String, String)> {
+    let row = match dom.attr(id, "data-sumi-f") {
+        Some("text" | "inputbtn" | "color" | "file") => true,
+        Some("select") => !has(dom, id, "data-sumi-list"),
+        Some("button") => has(dom, id, "data-sumi-bw"),
+        _ => false,
+    };
+    for (_, v) in decls.iter_mut().filter(|(n, _)| row && n == "display") {
+        match v.trim().to_ascii_lowercase().as_str() {
+            "none" | "contents" => {}
+            d if d.starts_with("inline") => *v = "inline-flex".into(),
+            _ => *v = "flex".into(),
+        }
+    }
+    decls
+}
+
+/// Whether an automatic width means "as wide as the content" for an element that is a block.
+pub fn fits_content(dom: &Dom, id: NodeId) -> bool {
+    matches!(dom.attr(id, "data-sumi-f"), Some("text" | "inputbtn" | "color" | "file" | "select" | "button"))
+}
+
+/// The frame of a `<fieldset>` starts in the middle of its `<legend>`, which interrupts the top line.
+pub struct Legend {
+    /// Where the frame starts.
+    pub top: f32,
+    /// The legend, seen from there: x, y, width, height.
+    pub gap: [f32; 4],
+    /// Style of the fieldset with its top border.
+    pub style: Style,
+    pub border: [f32; 4],
+}
+
+pub fn legend(tree: &LayoutTree, idx: usize) -> Option<Legend> {
+    let b = &tree.boxes[idx];
+    let head = &tree.boxes[*b.children.first().filter(|_| b.tag == "fieldset")?];
+    let [line, legend, ..] = head.children[..] else { return None };
+    if head.tag != "sumi-fh" {
+        return None;
+    }
+    let (line, legend) = (&tree.boxes[line], &tree.boxes[legend]);
+    let top = head.y + line.y;
+    let mut style = (*b.style).clone();
+    (style.border_width[0], style.border_style[0], style.border_color[0]) = (line.style.border_width[0], line.style.border_style[0], line.style.border_color[0]);
+    Some(Legend {
+        top,
+        gap: [head.x + legend.x, head.y + legend.y - top, legend.w, legend.h],
+        border: [line.border[0], b.border[1], b.border[2], b.border[3]],
+        style,
+    })
+}
+
 /// Last step of the cascade: controls whose native look the author's CSS cannot change.
 pub fn finish(s: &mut Style, dom: &Dom, id: NodeId) {
     let kind = dom.attr(id, "data-sumi-f").unwrap_or("");
@@ -871,7 +927,7 @@ pub fn finish(s: &mut Style, dom: &Dom, id: NodeId) {
     }
     s.padding = [Len::Px(0.0); 4];
     s.border_width = [0.0; 4];
-    let accent = s.custom.get("--sumi-accent").and_then(|v| parse_color(v, s.color)).unwrap_or(rgb(0x0075ff, 1.0));
+    let accent = substitute_vars(ACC, &s.custom, 0).and_then(|v| parse_color(v.trim(), s.color)).unwrap_or(rgb(0x0075ff, 1.0));
     let over_white = |v: f32| v * accent.a + 1.0 - accent.a;
     #[cfg(feature = "css-extra")]
     let zoom = crate::cssx::zoom_of(id);

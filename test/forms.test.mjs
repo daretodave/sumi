@@ -170,6 +170,9 @@ test('forms: a light accent color gets a dark mark', (t) => {
   const at = (accent, type) => px(render(`<input type=${type} checked style="display:block;margin:0;width:40px;height:40px;accent-color:${accent}">`), ...(type === 'radio' ? [20, 4] : [16, 27]));
   t.assert.deepEqual([at('#ffff00', 'checkbox'), at('#ffff00', 'radio')], [[59, 59, 59], [59, 59, 59]]);
   t.assert.deepEqual([at('#16a34a', 'checkbox'), at('#16a34a', 'radio')], [[255, 255, 255], [255, 255, 255]]);
+  // the accent color may come from a variable, or be the text color
+  const fill = (style) => px(render(`<div style="${style}"><input type=checkbox checked style="display:block;margin:0"></div>`), 2, 2);
+  t.assert.deepEqual([fill('--brand:#cc0000;accent-color:var(--brand)'), fill('accent-color:auto')], [[204, 0, 0], ACCENT]);
 });
 
 test('forms: pseudo-elements draw over a native checkbox', (t) => {
@@ -212,6 +215,32 @@ test('forms: pseudo-elements of controls match with and without an element in fr
   t.assert.ok(want > 50);
   for (const s of ['::placeholder', '.f ::placeholder', '.f input::placeholder', 'a,::placeholder', '.f>::placeholder']) t.assert.equal(red(s), want, s);
   t.assert.equal(red('.g ::placeholder'), 0);
+});
+
+test('forms: display:block keeps the parts of a control in a row', (t) => {
+  if (!has()) return t.skip('forms feature not compiled in');
+  const css = 'body{margin:0}input,button,select{display:block;width:200px;border:0;padding:0;margin:0;font-family:Inter;font-size:20px;color:#000;background:#fff}';
+  const dark = (html, x0, x1, standards) => { const png = render(html, { css, standards }); let n = 0; for (let y = 0; y < 30; y++) for (let x = x0; x < x1; x++) if (px(png, x, y)[0] < 100) n++; return n; };
+  for (const standards of [true, false]) {
+    t.assert.ok(dark('<input value="HHH">', 0, 60, standards) > 50 && dark('<input value="HHH">', 70, 200, standards) === 0, 'a value starts at the left');
+    t.assert.ok(dark('<button>HHH</button>', 70, 130, standards) > 50 && dark('<button>HHH</button>', 0, 60, standards) === 0, 'a label is centered');
+    t.assert.ok(dark('<select><option>HHH</option></select>', 0, 60, standards) > 50 && dark('<select><option>HHH</option></select>', 180, 200, standards) > 5, 'the arrow stands at the right');
+    const auto = (tag, html) => find(html, tag, { standards, css: `body{margin:0}${tag}{display:block}` });
+    for (const [tag, html] of [['button', '<button>Save</button>'], ['select', '<select><option>One</option></select>'], ['input', '<input type=submit value=Send>']]) t.assert.ok(auto(tag, html).width < 80, `${tag} is as wide as its content`);
+    t.assert.ok(Math.abs(auto('input', '<input>').height - 22) < 1.5, 'an empty field keeps its height');
+    t.assert.ok(auto('textarea', '<textarea rows=3></textarea>').height > 45);
+  }
+});
+
+test('forms: the frame of a fieldset starts at the middle of its legend and is closed', (t) => {
+  if (!has()) return t.skip('forms feature not compiled in');
+  for (const standards of [true, false]) {
+    const o = { standards, css: 'body{margin:0}fieldset{margin:0;border:2px solid #ff0000;height:40px}legend{padding:0;font-size:20px;color:#fff}' };
+    const html = '<fieldset><legend>Title</legend></fieldset>';
+    const png = render(html, o), l = find(html, 'legend', o), mid = Math.round(l.y + l.height / 2);
+    t.assert.deepEqual([px(png, 0, 2), px(png, 0, mid), px(png, 0, mid + 10), px(png, 239, mid + 10)], [[255, 255, 255], [255, 0, 0], [255, 0, 0], [255, 0, 0]]);
+    t.assert.deepEqual([px(png, 5, mid), px(png, 230, mid), px(png, Math.round(l.x + l.width / 2), mid)], [[255, 0, 0], [255, 0, 0], [255, 255, 255]]);
+  }
 });
 
 test('forms: button, hidden input, submit label', (t) => {

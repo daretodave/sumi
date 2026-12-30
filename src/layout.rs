@@ -33,6 +33,8 @@ pub struct LBox {
     pub y: f32,
     pub w: f32,
     pub h: f32,
+    /// Width before it was rounded to whole pixels: what the text inside was measured with.
+    pub exact_w: f32,
     /// Resolved border widths (top, right, bottom, left).
     pub border: [f32; 4],
     /// Resolved padding (top, right, bottom, left).
@@ -227,8 +229,27 @@ fn holds_items(s: &Style) -> bool {
     matches!(s.display, Display::Flex | Display::Grid) || (s.display == Display::Auto && s.flex_props_set)
 }
 
+/// Whether an image has text or an inline element next to it, not counting other images: an icon with its label.
+fn beside_text(dom: &Dom, styles: &[Option<Rc<Style>>], id: NodeId) -> bool {
+    let Some(p) = dom.nodes[id].parent else { return false };
+    let kids = &dom.nodes[p].children;
+    let Some(at) = kids.iter().position(|&c| c == id) else { return false };
+    let text = |&&c: &&NodeId| match &dom.nodes[c].kind {
+        NodeKind::Text(t) if is_blank(t) => None,
+        NodeKind::Text(_) => Some(true),
+        NodeKind::Element { tag, .. } if skips(dom, styles, c) || matches!(tag.as_str(), "img" | "svg") && styles[c].as_ref().is_some_and(|s| s.display == Display::Auto) => None,
+        NodeKind::Element { .. } => match own_level(dom, styles, c) {
+            Level::Skip | Level::Abs => None,
+            l => Some(l != Level::Block),
+        },
+        _ => None,
+    };
+    kids[..at].iter().rev().find_map(|c| text(&c)) == Some(true) || kids[at + 1..].iter().find_map(|c| text(&c)) == Some(true)
+}
+
 /// The default mode's flow level of an element by itself. The author's `display` decides; only without one does the tag:
-/// `INLINE_TAGS` are inline, everything else is a block (images too, unless they stand inside an inline element).
+/// `INLINE_TAGS` are inline, everything else is a block (images too, unless they have text beside them or stand inside an
+/// inline element).
 fn own_level(dom: &Dom, styles: &[Option<Rc<Style>>], id: NodeId) -> Level {
     let (Some(tag), Some(s)) = (dom.tag(id), styles[id].as_ref()) else { return Level::Skip };
     if skips(dom, styles, id) {
@@ -247,7 +268,7 @@ fn own_level(dom: &Dom, styles: &[Option<Rc<Style>>], id: NodeId) -> Level {
     let item = s.align_self.is_some() || s.flex_grow > 0.0 || s.margin.contains(&Len::Auto);
     let in_text = || {
         let Some(p) = dom.nodes[id].parent else { return false };
-        dom.tag(p) == Some("sumi-bc") || (own_level(dom, styles, p) == Level::Inline && !dom.nodes[p].parent.and_then(|g| styles[g].as_ref()).is_some_and(|g| holds_items(g)))
+        dom.tag(p) == Some("sumi-bc") || beside_text(dom, styles, id) || (own_level(dom, styles, p) == Level::Inline && !dom.nodes[p].parent.and_then(|g| styles[g].as_ref()).is_some_and(|g| holds_items(g)))
     };
     match s.display {
         _ if s.inline_level && !item => Level::Atomic,
@@ -255,7 +276,7 @@ fn own_level(dom: &Dom, styles: &[Option<Rc<Style>>], id: NodeId) -> Level {
         Display::Inline if is_replaced(tag) => Level::Atomic,
         Display::Inline => Level::Inline,
         Display::Auto if INLINE_TAGS.contains(&tag) => Level::Inline,
-        Display::Auto if matches!(tag, "img" | "svg") && in_text() => Level::Atomic,
+        Display::Auto if matches!(tag, "img" | "svg") && !item && in_text() => Level::Atomic,
         _ => Level::Block,
     }
 }
@@ -267,7 +288,7 @@ fn flow_levels(dom: &Dom, styles: &[Option<Rc<Style>>]) -> Vec<Level> {
 
 /// A block inside an inline element cuts that element in two and stands between the halves (CSS 2.2, 9.2.1.1). This is done to
 /// the document itself, after the cascade, so that layout only ever sees inline elements with inline content. (An element
-/// that is painted as a group cannot be cut; it becomes a block.)
+/// that is painted as a group cannot be cut, nor one that out-of-flow boxes are placed against. It becomes a block.)
 pub fn split_inlines(dom: &mut Dom, styles: &mut Vec<Option<Rc<Style>>>) {
     let mut lv = flow_levels(dom, styles);
     fn inner_first(dom: &Dom, id: NodeId, out: &mut Vec<NodeId>) {
@@ -278,11 +299,18 @@ pub fn split_inlines(dom: &mut Dom, styles: &mut Vec<Option<Rc<Style>>>) {
     }
     let mut order = vec![];
     inner_first(dom, 0, &mut order);
+    fn holds_out(dom: &Dom, styles: &[Option<Rc<Style>>], lv: &[Level], id: NodeId) -> bool {
+        dom.nodes[id].children.iter().any(|&c| match lv[c] {
+            Level::Abs => true,
+            Level::Skip => false,
+            _ => !styles[c].as_ref().is_some_and(|s| s.is_positioned()) && holds_out(dom, styles, lv, c),
+        })
+    }
     let own = |dom: &Dom, styles: &[Option<Rc<Style>>], i| if standards::on() { standards::own_level(dom, styles, i) } else { own_level(dom, styles, i) };
     order.retain(|&i| {
         lv[i] == Level::Block
             && own(dom, styles, i) == Level::Inline
-            && styles[i].as_ref().is_some_and(|s| s.opacity >= 1.0 && s.fx.is_none())
+            && styles[i].as_ref().is_some_and(|s| s.opacity >= 1.0 && s.fx.is_none() && !(s.is_positioned() && holds_out(dom, styles, &lv, i)))
             && !dom.nodes[i].parent.and_then(|p| styles[p].as_ref()).is_some_and(|p| holds_items(p))
     });
     for id in order {
@@ -340,6 +368,18 @@ pub fn split_inlines(dom: &mut Dom, styles: &mut Vec<Option<Rc<Style>>>) {
     }
 }
 
+impl LBox {
+    /// The width that lines of text in this box have to break at.
+    pub(crate) fn line_width(&self) -> f32 {
+        if (self.exact_w - self.w).abs() < 1.0 { self.exact_w } else { self.w }
+    }
+}
+
+/// An inline box that is painted as one group with everything in it: translucent, filtered, masked, blended or at a z-index.
+pub(crate) fn grouped(s: &Style) -> bool {
+    s.opacity < 1.0 || s.fx.is_some() || s.isolate || s.mix_blend != tiny_skia::BlendMode::SourceOver || (s.z_index.is_some() && s.is_positioned())
+}
+
 /// An inline box that needs real geometry. Plain text runs only know colour, font, decoration and a background colour.
 fn boxy(s: &Style) -> bool {
     let set = |l: Len| !matches!(l, Len::Auto | Len::Px(0.0));
@@ -352,7 +392,7 @@ fn boxy(s: &Style) -> bool {
         || (paints && (set(s.padding[0]) || set(s.padding[2]) || s.radius.iter().any(|r| set(r.0) || set(r.1))))
         || !s.bg_images.is_empty()
         || !s.box_shadow.is_empty()
-        || s.opacity < 1.0
+        || grouped(s)
         || s.valign != VA::Baseline
         || s.ext.as_ref().is_some_and(|e| e.outline_style != BorderStyle::None)
         || (s.position == Position::Relative && s.inset.iter().any(|&l| set(l)))
@@ -422,6 +462,7 @@ impl<'a> Builder<'a> {
             y: 0.0,
             w: 0.0,
             h: 0.0,
+            exact_w: 0.0,
             border: [0.0; 4],
             padding: [0.0; 4],
         });
@@ -448,21 +489,45 @@ impl<'a> Builder<'a> {
         Some(if s.border_box { (h - edges).max(0.0) } else { h })
     }
 
+    /// Whether an element's height is settled by the layout around it, so that percentages of it count once that is done: a
+    /// stretched flex or grid item, a box held at its top and bottom, a box with an aspect ratio.
+    fn settled_height(&self, id: NodeId) -> bool {
+        if self.definite_height(id).is_some() {
+            return true;
+        }
+        let (Some(s), Some(up)) = (self.style_of(id), self.dom.nodes[id].parent) else { return false };
+        match s.height {
+            Len::Px(_) => return true,
+            Len::Pct(_) => return self.settled_height(up),
+            Len::Auto => {}
+        }
+        if s.position == Position::Absolute {
+            return s.aspect_ratio.is_some() || (s.inset[0] != Len::Auto && s.inset[2] != Len::Auto);
+        }
+        let Some(p) = self.style_of(up).filter(|p| if standards::on() { matches!(p.display, Display::Flex | Display::Grid) } else { holds_items(p) }) else {
+            return s.aspect_ratio.is_some();
+        };
+        let column = p.display != Display::Grid && p.flex_direction.map_or(p.display == Display::Auto, |d| matches!(d, taffy::FlexDirection::Column | taffy::FlexDirection::ColumnReverse));
+        let stretched = s.align_self.or(p.align_items).is_none_or(|a| a == taffy::AlignItems::STRETCH) && !matches!((s.margin[0], s.margin[2]), (Len::Auto, _) | (_, Len::Auto));
+        s.aspect_ratio.is_some() || if column { self.settled_height(up) } else { stretched }
+    }
+
     /// Whether plain text runs draw this inline content of `parent` exactly. If not it gets line boxes
     /// (`standards::make_ifc`). So does all text inside a box that stands in a line, so that both follow the same metrics.
     fn plain(&self, parent: &Style, ids: &[NodeId]) -> bool {
         #[cfg(feature = "text-extra")]
-        if parent.tx2.as_deref().is_some_and(|t| t.indent != (0.0, 0.0) || t.word_spacing != 0.0 || t.align_last.is_some()) {
-            return false; // text-extra: text-indent, word-spacing and text-align-last are line box features
+        if parent.tx2.as_deref().is_some_and(|t| t.indent != (0.0, 0.0) || t.word_spacing != 0.0 || t.align_last.is_some() || t.tab != 8.0) {
+            return false; // text-extra: text-indent, word-spacing, text-align-last and tab-size are line box features
         }
-        let _ = parent;
-        !self.own.contains(&true) && self.plain_runs(ids)
+        !self.own.contains(&true) && self.plain_runs(ids, parent.visible)
     }
 
-    fn plain_runs(&self, ids: &[NodeId]) -> bool {
+    fn plain_runs(&self, ids: &[NodeId], visible: bool) -> bool {
         ids.iter().all(|&c| match self.levels[c] {
-            Level::Skip | Level::Br => true,
-            Level::Inline => !self.style_of(c).is_some_and(|s| boxy(s)) && self.plain_runs(&self.dom.nodes[c].children),
+            // a soft hyphen shows at the end of a line
+            Level::Skip => !matches!(&self.dom.nodes[c].kind, NodeKind::Text(t) if t.contains('\u{ad}')),
+            Level::Br => true,
+            Level::Inline => !self.style_of(c).is_some_and(|s| boxy(s) || s.visible != visible) && self.plain_runs(&self.dom.nodes[c].children, visible),
             Level::Atomic | Level::Abs | Level::Block => false,
         })
     }
@@ -616,6 +681,9 @@ impl<'a> Builder<'a> {
         for &id in ids {
             match &self.dom.nodes[id].kind {
                 NodeKind::Text(t) => {
+                    if style.font_size <= 0.0 {
+                        continue; // takes no space: the usual way to get rid of the gaps between inline-blocks
+                    }
                     let mut s = process_whitespace(t, style.white_space, ws);
                     s = apply_transform(&s, style.text_transform);
                     if !s.is_empty() {
@@ -763,9 +831,18 @@ struct WsState {
 
 fn process_whitespace(t: &str, ws: crate::style::WhiteSpace, st: &mut WsState) -> String {
     use crate::style::WhiteSpace::*;
+    // Separators that would end a paragraph for the text shaper are spaces to a browser.
+    let separates = |c: char| matches!(c, '\u{1c}'..='\u{1e}' | '\u{85}' | '\u{2028}' | '\u{2029}');
+    let clean;
+    let t = if t.contains(separates) {
+        clean = t.replace(separates, " ");
+        clean.as_str()
+    } else {
+        t
+    };
     match ws {
         Pre | PreWrap => {
-            let s = t.replace("\r\n", "\n");
+            let s = t.replace("\r\n", "\n").replace('\r', "\n");
             if let Some(c) = s.chars().last() {
                 st.prev_space = c == ' ' || c == '\n';
             }
@@ -969,9 +1046,6 @@ pub fn build_and_layout(
 fn finish(mut boxes: Vec<LBox>, root: usize) -> LayoutTree {
     let (w, h) = (boxes[root].w, boxes[root].h);
     let lines = boxes.iter().any(|b| matches!(b.kind, BoxKind::Lines(_)));
-    if lines {
-        standards::lift(&mut boxes, root);
-    }
     crate::borders::fix_fixed(&mut boxes, root, w, h); // borders: position:fixed
     #[cfg(feature = "css-extra")]
     crate::cssx::fix_fixed_in_transform(&mut boxes, root); // css-extra: transformed containing block

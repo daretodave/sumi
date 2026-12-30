@@ -180,3 +180,115 @@ test('in the default mode a child that asks to be placed as a flex item still is
   t.assert.equal(byTag(tree, 'span').x, 80);
   t.assert.equal(byTag(tree, 'b').x, 160);
 });
+
+both('font-size:0 takes away the space between inline-blocks', (t, m) => {
+  const cell = (w) => `<p style="display:inline-block;margin:0;width:${w};height:10px;font-size:14px"></p>`;
+  for (const [n, w] of [[2, '50%'], [3, '33.333%'], [4, '25%']]) {
+    const tops = find(box(`<div style="font-size:0">${Array(n).fill(cell(w)).join('\n')}</div>`, m), (b) => b.tag === 'p').map((b) => b.y);
+    t.assert.deepEqual([tops.length, new Set(tops).size], [n, 1], `${n} x ${w} in one row`);
+  }
+});
+
+both('opacity, filters and blend modes apply to an inline element as a whole', (t, m, render) => {
+  const dot = '<i style="display:inline-block;width:20px;height:10px;background:#fff"></i>';
+  const at = (style) => { const html = `<div>a <span style="background:#000;padding:4px 8px;${style}">${dot}</span> b</div>`; const [d] = find(box(html, { ...m, width: 200, height: 80 }), (n) => n.tag === 'i'); const png = render(html); return [px(png, Math.round(d.x) + 10, Math.round(d.y) + 5), px(png, Math.round(d.x) - 4, Math.round(d.y) + 5)]; };
+  t.assert.deepEqual(at('opacity:.5')[0], WHITE, 'white on a translucent badge stays white');
+  t.assert.ok(Math.abs(at('opacity:.5')[1][0] - 128) <= 1);
+  t.assert.deepEqual(at('filter:invert(1)'), [[0, 0, 0], WHITE], 'a filter reaches what is inside');
+  const clipped = at('clip-path:inset(0 100% 0 0)');
+  t.assert.deepEqual(clipped, [WHITE, WHITE], 'so does a clip path');
+});
+
+both('z-index puts an inline element in front of what follows, or behind its own text', (t, m, render) => {
+  const box10 = (c) => `<i style="display:inline-block;width:40px;height:20px;background:${c}"></i>`;
+  const front = render(`<div><span style="position:relative;z-index:2">${box10('#ff0000')}</span><span style="margin-left:-20px">${box10('#0000ff')}</span></div>`);
+  t.assert.deepEqual([px(front, 30, 10), px(front, 50, 10)], [RED, BLUE]);
+  const mark = (z) => render(`<div style="font-size:26px"><span style="position:relative;z-index:0"><u style="position:absolute;left:0;right:0;top:0;bottom:0;background:#ff0000;z-index:${z}"></u>words</span></div>`);
+  const dark = (png) => count(png, (r2, g, b) => r2 < 90 && g < 60 && b < 60);
+  t.assert.ok(dark(mark(-1)) > 60, 'the text shows on top of the highlight');
+  t.assert.equal(dark(mark(1)), 0, 'and is covered by one in front');
+});
+
+both('visibility:hidden keeps the room and hides the text', (t, m, render) => {
+  const html = (style) => `<div>a <span style="${style}">hidden words</span> <i style="display:inline-block;width:5px;height:5px"></i></div>`;
+  const end = (style) => byTag(box(html(style), m), 'i').x;
+  for (const more of ['', 'padding:0 4px;']) {
+    t.assert.equal(end(more + 'visibility:hidden'), end(more + 'visibility:visible;color:red'));
+    t.assert.ok(count(render(html(more + 'visibility:hidden')), (r2) => r2 < 128) < count(render(html(more)), (r2) => r2 < 128) / 3);
+  }
+});
+
+both('<wbr> is only a place to break', (t, m) => {
+  const lines = (html, w) => Math.round(byTag(box(`<section style="width:${w}px">${html}</section>`, m), 'section').height / 19.6);
+  for (const lead of ['', '<b style="padding:0 2px">x</b> ']) {
+    t.assert.equal(lines(`${lead}foo<wbr>bar`, 300), 1);
+    t.assert.equal(lines(`${lead}unbreakable<wbr>unbreakable`, 120), 2);
+  }
+});
+
+both('percentages of padding and margin refer to the block around the line', (t, m) => {
+  const tree = box('<div style="width:300px">a <span style="padding:0 5%;margin-left:10%;background:red">b</span><i>c</i></div>', m);
+  const plain = box('<div style="width:300px">a <span style="padding:0 .001px;background:red">b</span><i>c</i></div>', m);
+  t.assert.ok(Math.abs(word(tree, 'c').x - word(plain, 'c').x - 60) < 0.1);
+});
+
+both('height:100% in a line works where the layout settles the height', (t, m) => {
+  const fill = '<a style="display:inline-block;width:100%;height:100%;box-sizing:border-box"></a>';
+  const h = (html) => byTag(box(html, m), 'a').height;
+  t.assert.equal(h(`<div style="display:flex;height:80px"><div style="width:50px">${fill}</div></div>`), 80, 'stretched flex item');
+  t.assert.equal(h(`<div style="display:grid;grid-template-rows:60px 60px"><div>${fill}</div></div>`), 60, 'grid cell');
+  t.assert.equal(h(`<div style="position:relative;height:90px"><div style="position:absolute;inset:10px">${fill}</div></div>`), 70, 'box held on all sides');
+  t.assert.equal(h(`<div style="width:120px;aspect-ratio:2">${fill}</div>`), 60, 'aspect ratio');
+  t.assert.equal(h(`<div style="display:flex;flex-direction:column;height:100px"><div style="flex:1">${fill}</div></div>`), 100, 'growing item of a column');
+  t.assert.equal(h(`<div style="display:flex;height:80px;align-items:center"><div style="width:50px">${fill}</div></div>`), 0, 'but not in an item as high as its content');
+  t.assert.equal(h(`<div><div>${fill}</div></div>`), 0);
+});
+
+both('a full-width button does not let its cell become narrower than its label', (t, m) => {
+  const long = 'Get unlimited projects, custom domains and priority support for the whole team, billed once a year.';
+  const cell = (style) => find(box(`<div style="display:flex;width:300px"><p style="margin:0">${long}</p><div><a style="display:inline-block;padding:0 10px;${style}">Upgrade</a></div></div>`, m), (n) => n.tag === 'a')[0].width;
+  t.assert.ok(cell('width:100%') >= cell('') - 0.5 && cell('') > 70);
+  t.assert.ok(cell('max-width:100%') >= cell('') - 0.5);
+});
+
+both('text in columns of a fractional width does not wrap once more than measured', (t, m, render) => {
+  const col = 'flex:1;min-width:0';
+  for (const text of ['quick fox evening', 'quick <b style="padding:0 1px;font-weight:400;margin:0 -1px">fox</b> evening']) {
+    const png = render(`<div style="display:flex">${`<div style="${col}">${text}<div style="height:20px;background:#ff0000"></div></div>`.repeat(3)}</div>`, { width: 400 });
+    let over = 0;
+    for (let y = 23; y < 37; y++) for (let x = 0; x < 399; x++) if (px(png, x, y)[0] < 200) over++;
+    t.assert.equal(over, 0, 'no text over the box below');
+  }
+});
+
+both('a corner badge in an inline-block heading is placed on the card', (t, m) => {
+  const tree = box('<div style="position:relative;width:300px"><h3 style="display:inline-block;margin:0">Team plan <u style="position:absolute;top:0;right:0;width:30px;height:10px"></u></h3></div>', m);
+  t.assert.deepEqual([byTag(tree, 'u').x, byTag(tree, 'u').y], [270, 0]);
+  const held = box('<div style="position:relative;width:300px"><h3 style="display:inline-block;position:relative;width:100px;margin:0">Team <u style="position:absolute;top:0;right:0;width:30px;height:10px"></u></h3></div>', m);
+  t.assert.equal(byTag(held, 'u').x, 70, 'unless the heading is positioned itself');
+});
+
+both('an icon stands beside its label, an image between blocks stays a block', (t, m) => {
+  const svg = '<svg width="20" height="20" viewBox="0 0 1 1"></svg>';
+  const tree = box(`<div>${svg} Label</div>`, m);
+  const [icon, label] = [byTag(tree, 'svg'), word(tree, 'Label')];
+  t.assert.ok(label.x >= 20 && label.y < icon.y + icon.height && icon.y < label.y + label.height);
+  const card = box(`<div>${svg}<p style="margin:0">Text</p></div>`, m);
+  t.assert.ok(word(card, 'Text')?.y >= 20 || byTag(card, 'p').y >= 20);
+});
+
+both('a link around a block picture holds the badge on it', (t, m) => {
+  const tree = box('<div style="padding:20px"><a style="position:relative"><img style="display:block;width:100px;height:50px"><u style="position:absolute;top:8px;left:8px;width:30px;height:10px"></u><b>Poster</b></a></div>', m);
+  t.assert.deepEqual([byTag(tree, 'u').x, byTag(tree, 'u').y], [28, 28]);
+});
+
+both('soft hyphens show where a word is cut', (t, m) => {
+  const hyphens = (w) => find(box(`<div style="width:${w}px">Donau&shy;dampf&shy;schiff</div>`, m), (n) => n.text === '-').length;
+  t.assert.deepEqual([hyphens(300), hyphens(60)], [0, 2]);
+});
+
+both('inline-table takes a percentage of the line', (t, m) => {
+  if (!tables()) return t.skip('table feature not compiled in');
+  const cells = find(box('<div style="width:300px"><table style="display:inline-table;width:50%;border-spacing:0"><tr><td style="padding:0">a</td><td style="padding:0">b</td></tr></table></div>', m), (n) => n.tag === 'td');
+  t.assert.ok(Math.abs(cells[0].width + cells[1].width - 150) < 1);
+});

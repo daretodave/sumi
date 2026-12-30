@@ -1012,6 +1012,16 @@ pub fn build<H: Host>(h: &mut H, dom: &Dom, styles: &[Option<Rc<Style>>], id: No
     if tstyle.margin[3] == Len::Auto {
         ws.margin[3] = Len::Px(0.0);
     }
+    if ttbl.disp == TDisp::InlineTable {
+        // In a line the outer box takes percentages of the block around it, and the table fills that box.
+        let pct = |l: Len| matches!(l, Len::Pct(_));
+        for (outer, own, full) in [(&mut ws.width, &mut ls.width, Len::Pct(100.0)), (&mut ws.min_width, &mut ls.min_width, Len::Auto), (&mut ws.max_width, &mut ls.max_width, Len::Auto)] {
+            if pct(*own) {
+                (*outer, *own) = (*own, full);
+                ls.flex_grow = 1.0;
+            }
+        }
+    }
     // inline-table (and any atomic use) must not keep vertical margins on the leaf
     let placeholder = TextBlock::new(vec![], crate::style::TextAlign::Left, WrapMode::None, None, false, tstyle.font_size, tstyle.font_size);
     let leaf = h.mk(Rc::new(ls), BoxKind::Text(placeholder), vec![], "table-leaf");

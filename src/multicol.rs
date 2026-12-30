@@ -471,7 +471,8 @@ impl Walk<'_> {
                 let mut lines: Vec<(f32, f32)> = vec![];
                 if !b.children.is_empty() {
                     // line boxes: the pieces are child boxes
-                    let mut iv: Vec<(f32, f32, f32)> = b.children.iter().map(|&c| (self.boxes[c].y, self.boxes[c].y + self.boxes[c].h, self.boxes[c].h)).collect();
+                    let mut iv: Vec<(f32, f32, f32)> = vec![];
+                    pieces(self.boxes, i, 0.0, &mut iv);
                     iv.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
                     for (s, e, h) in iv {
                         match lines.last_mut() {
@@ -493,6 +494,18 @@ impl Walk<'_> {
             }
             BoxKind::Container if splittable(b) => self.children(i, top, orph, wid),
             _ => {}
+        }
+    }
+}
+
+/// (top, bottom, height) of the pieces in the lines of box `i`. A group is not a piece itself: it may span several lines.
+fn pieces(boxes: &[LBox], i: usize, dy: f32, out: &mut Vec<(f32, f32, f32)>) {
+    for &c in &boxes[i].children {
+        let b = &boxes[c];
+        if b.tag == "#group" {
+            pieces(boxes, c, dy + b.y, out);
+        } else {
+            out.push((dy + b.y, dy + b.y + b.h, b.h));
         }
     }
 }
@@ -619,14 +632,14 @@ fn clone_band(boxes: &mut Vec<LBox>, i: usize, lo: f32, hi: f32) -> usize {
         BoxKind::Image(d) => BoxKind::Image(d.clone()),
         BoxKind::Svg(s) => BoxKind::Svg(s.clone()),
     };
-    let nb = LBox { style: b.style.clone(), kind, children: nk, tag: b.tag.clone(), node: b.node, x: b.x, y: b.y, w: b.w, h: b.h, border: b.border, padding: b.padding };
+    let nb = LBox { style: b.style.clone(), kind, children: nk, tag: b.tag.clone(), node: b.node, x: b.x, y: b.y, w: b.w, h: b.h, exact_w: b.exact_w, border: b.border, padding: b.padding };
     boxes.push(nb);
     boxes.len() - 1
 }
 
 fn new_box(boxes: &mut Vec<LBox>, style: Style, tag: &str, x: f32, y: f32, w: f32, h: f32, children: Vec<usize>, border: [f32; 4]) -> usize {
     let node = boxes.first().map(|b| b.node).unwrap_or_else(|| taffy::NodeId::new(0));
-    boxes.push(LBox { style: Rc::new(style), kind: BoxKind::Container, children, tag: tag.to_string(), node, x, y, w, h, border, padding: [0.0; 4] });
+    boxes.push(LBox { style: Rc::new(style), kind: BoxKind::Container, children, tag: tag.to_string(), node, x, y, w, h, exact_w: w, border, padding: [0.0; 4] });
     boxes.len() - 1
 }
 

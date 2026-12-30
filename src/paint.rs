@@ -39,6 +39,7 @@ pub fn render(tree: &mut LayoutTree, eng: &mut TextEngine, scale: f32) -> Option
     let root = tree.root;
     if tree.lines {
         crate::layout::standards::snap(&mut tree.boxes, root, (0.0, 0.0), (0.0, 0.0), false, scale);
+        crate::layout::standards::lift(&mut tree.boxes, root);
     }
     let mut p = Painter { tree, eng, cw, ch, scale, images: HashMap::new(), x3: Default::default() };
     p.paint_box(root, &mut pm, Transform::from_scale(scale, scale), None, true);
@@ -314,7 +315,11 @@ impl Painter<'_> {
                 self.paint_box(c, target, ts, clip, false);
             }
         }
-        if style.visible && w > 0.0 && h > 0.0 {
+        #[cfg(feature = "forms")]
+        let framed = style.visible && self.paint_fieldset(idx, w, h, target, ts, clip, layer_origin); // forms:
+        #[cfg(not(feature = "forms"))]
+        let framed = false;
+        if style.visible && w > 0.0 && h > 0.0 && !framed {
             self.paint_outer_shadows(&style, w, h, &radii, target, ts, clip, layer_origin);
             if crate::bgclip::wants_ext(&style) {
                 self.paint_background_ext(idx, &style, w, h, border, padding, &radii, target, ts, box_clip); // bgclip:
@@ -336,10 +341,15 @@ impl Painter<'_> {
             let cy = border[0] + pad[0];
             let cwid = (w - border[1] - border[3] - pad[1] - pad[3]).max(0.0);
             let chei = (h - border[0] - border[2] - pad[0] - pad[2]).max(0.0);
+            let room = cwid + self.tree.boxes[idx].line_width() - w;
             let scale = self.scale;
             match &mut self.tree.boxes[idx].kind {
                 BoxKind::Text(block) => {
-                    paint_text(block, self.eng, target, ts.pre_translate(cx, cy), box_clip, cwid, scale, layer_origin);
+                    // A column of 133.33px is painted 133px wide, but its text was measured with the exact width and must not
+                    // wrap once more for that.
+                    let tall = |b: &mut TextBlock, eng: &mut TextEngine, w: f32| b.layout(eng, Some(w)).1;
+                    let wrap = if room > cwid && !block.is_empty() && tall(block, self.eng, cwid) > chei + 0.5 && tall(block, self.eng, room) <= chei + 0.5 { room } else { cwid };
+                    paint_text(block, self.eng, target, ts.pre_translate(cx, cy), box_clip, wrap, scale, layer_origin);
                 }
                 BoxKind::Svg(doc) => {
                     // svg:
@@ -397,6 +407,38 @@ impl Painter<'_> {
             self.paint_box(c, target, ts, child_clip, false);
         }
         self.paint_outline(&style, w, h, &radii, target, ts, clip); // borders: outline
+    }
+
+    /// forms: a `<fieldset>` with a `<legend>`. Returns false for anything else.
+    #[cfg(feature = "forms")]
+    #[allow(clippy::too_many_arguments)]
+    fn paint_fieldset(&mut self, idx: usize, w: f32, h: f32, target: &mut Pixmap, ts: Transform, clip: Option<&Mask>, layer_origin: Option<(i32, i32)>) -> bool {
+        let Some(crate::forms::Legend { top, gap: [x, y, gw, gh], style: s, border }) = crate::forms::legend(self.tree, idx) else { return false };
+        let (h, ts) = (h - top, ts.pre_translate(0.0, top));
+        let (tw, th) = (target.width(), target.height());
+        let radii = resolve_radii(&s, w, h);
+        let rounded = if has_radius(&radii) { rrect_path(0.0, 0.0, w, h, &radii).and_then(|p| mask_from_path(clip, &p, ts, tw, th)) } else { None };
+        let inside = rounded.as_ref().or(clip);
+        self.paint_outer_shadows(&s, w, h, &radii, target, ts, clip, layer_origin);
+        self.paint_background(&s, w, h, border, &radii, target, ts, inside, layer_origin);
+        self.paint_inset_shadows(&s, w, h, border, &radii, target, ts, inside);
+        // everything but the legend
+        let mut around = PathBuilder::new();
+        for (x, y, w, h) in [(-1.0, -1.0, w + 2.0, h + 2.0), (x, y, gw, gh)] {
+            if let Some(r) = Rect::from_xywh(x, y, w, h) {
+                around.push_rect(r);
+            }
+        }
+        let open = around.finish().and_then(|p| {
+            let mut m = clip.cloned().or_else(|| Mask::new(tw, th))?;
+            match clip {
+                Some(_) => m.intersect_path(&p, FillRule::EvenOdd, true, ts),
+                None => m.fill_path(&p, FillRule::EvenOdd, true, ts),
+            }
+            Some(m)
+        });
+        self.paint_border(&s, w, h, border, &radii, target, ts, open.as_ref().or(clip));
+        true
     }
 
     // ---- shadows -----------------------------------------------------------------------------

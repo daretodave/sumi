@@ -189,6 +189,10 @@ pub fn parse(input: &str) -> Dom {
             #[cfg(feature = "table")]
             crate::layout::table::implied_end_tags(&dom, &mut stack, &tag); // table: td/th/tr/thead/tbody/tfoot end tags
             let parent = *stack.last().unwrap();
+            if tag == "wbr" {
+                dom.push(parent, NodeKind::Text("\u{200b}".into())); // a place where the line may break
+                continue;
+            }
             let is_void = VOID.contains(&tag.as_str());
             let id = dom.push(parent, NodeKind::Element { tag: tag.clone(), attrs });
             if is_void || self_closing {
@@ -344,6 +348,15 @@ fn named_entity(name: &str) -> Option<&'static str> {
 }
 
 /// Decodes `&amp;`-style named and numeric character references. Unknown ones are kept verbatim.
+/// References to 0x80-0x9f mean the Windows characters of these codes (`&#146;` is an apostrophe), as the HTML standard says.
+fn legacy_code(n: u32) -> u32 {
+    const WINDOWS: [u16; 32] = [
+        0x20ac, 0x81, 0x201a, 0x192, 0x201e, 0x2026, 0x2020, 0x2021, 0x2c6, 0x2030, 0x160, 0x2039, 0x152, 0x8d, 0x17d, 0x8f, //
+        0x90, 0x2018, 0x2019, 0x201c, 0x201d, 0x2022, 0x2013, 0x2014, 0x2dc, 0x2122, 0x161, 0x203a, 0x153, 0x9d, 0x17e, 0x178,
+    ];
+    if (0x80..0xa0).contains(&n) { WINDOWS[n as usize - 0x80] as u32 } else { n }
+}
+
 pub fn decode_entities(s: &str) -> String {
     if !s.contains('&') {
         return s.to_string();
@@ -358,7 +371,7 @@ pub fn decode_entities(s: &str) -> String {
             let ent = &rest[1..1 + e];
             let decoded = if let Some(num) = ent.strip_prefix('#') {
                 let n = if let Some(h) = num.strip_prefix(['x', 'X']) { u32::from_str_radix(h, 16).ok() } else { num.parse::<u32>().ok() };
-                n.and_then(char::from_u32).map(|c| c.to_string())
+                n.map(legacy_code).and_then(char::from_u32).map(|c| c.to_string())
             } else {
                 named_entity(ent).map(|s| s.to_string())
             };
@@ -393,6 +406,7 @@ mod tests {
     #[test]
     fn entities() {
         assert_eq!(decode_entities("a &amp; b &lt;c&gt; &quot;q&quot; &nbsp;&#65;&#x42; &bogus; &"), "a & b <c> \"q\" \u{a0}AB &bogus; &");
+        assert_eq!(decode_entities("&#146;&#x85;&#150;&#160;&#127;"), "\u{2019}\u{2026}\u{2013}\u{a0}\u{7f}");
     }
 
     #[test]

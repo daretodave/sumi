@@ -393,7 +393,8 @@ fn ua_css(tag: &str) -> &'static str {
         "u" | "a" | "ins" => "text-decoration:underline",
         "s" | "del" | "strike" => "text-decoration:line-through",
         "ul" | "ol" => "margin:16px 0;padding-left:24px",
-        "small" => "font-size:83.33%", // textfx: relative
+        "small" => "font-size:83.33%",
+        "big" => "font-size:1.2em", // textfx: relative
         "mark" => "background-color:#ff0;color:#000",
         "code" | "kbd" | "samp" | "tt" => "font-family:monospace",
         "pre" => "font-family:monospace;white-space:pre;margin:16px 0",
@@ -409,7 +410,8 @@ pub const BLOCKY: &[&str] = &[
 ];
 pub const INLINE_TAGS: &[&str] = &[
     "span", "b", "strong", "i", "em", "u", "a", "code", "small", "mark", "s", "del", "ins", "sub", "sup", "kbd",
-    "samp", "tt", "cite", "dfn", "abbr", "q", "var", "time", "font", "strike", "::before", "::after", "::first-letter",
+    "samp", "tt", "cite", "dfn", "abbr", "q", "var", "time", "font", "strike", "big", "bdi", "bdo", "data", "acronym", "label", "output",
+    "::before", "::after", "::first-letter",
 ];
 
 // ---------------------------------------------------------------------------------------------
@@ -535,6 +537,8 @@ fn compute_element(cx: &StyleCtx, id: NodeId, parent: &Style) -> Style {
         crate::cssx::apply_zoom(&mut r, dom, id); // css-extra: zoom
         r
     };
+    #[cfg(feature = "forms")]
+    let resolved = crate::forms::outer_display(resolved, dom, id); // forms: controls lay out their own parts
     values::note_container(id, &resolved); // values: @container
     let resolved = values::normalize(resolved, parent); // values: shorthand expansion
     let bx = values::containing_box(dom, id);
