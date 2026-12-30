@@ -94,7 +94,7 @@ three packages and then uses the max build to lay them out.</sub>
 |---|---|
 | 🖼 **PNG, GIF and raw frames** | One call renders a PNG. `renderGif` and `renderFrames` animate from `{{t}}` templates (math included), so loops come from HTML and CSS alone. |
 | 🧱 **Real layout** | HTML parsing, the CSS cascade, flexbox and grid (Taffy), text shaping (cosmic-text) and painting (tiny-skia) in one pipeline. Gradients, filters, masks, clip paths, 3D transforms, inline SVG, images. |
-| 🎯 **Checked against Chrome** | A differential test renders 689 snippets in real Chrome and in Sumi and compares the pixels. See [Conformance](#conformance). |
+| 🎯 **Checked against Chrome** | A differential test renders 700 snippets in real Chrome and in Sumi and compares the pixels. See [Conformance](#conformance). |
 | 📦 **Three sizes** | slim by default; `full` adds floats, tables, multi-column, CSS animations and form controls; `max` adds JavaScript, emoji and system fonts. See [Build tiers](#build-tiers). |
 | ⚡ **Small and quick** | About 11 ms for a 1200×630 card natively, a 15 ms cold start, 76 MB RSS in my benchmark. The browser build is about 670 KB compressed. |
 | 🌐 **Runs where you do** | Node (napi, 5 platforms), Rust (`cargo add sumi-render`), the browser (WebAssembly from a CDN), and Cloudflare Workers. |
@@ -578,14 +578,14 @@ difference) so a failure can be looked at, not just counted. It reports two meas
 
 ```
 node scripts/chrome-diff.mjs test/conformance/*.snippets.mjs        (max build)
-689 snippets | 430 within 1% of Chrome (strict) | 637 within 1% on the layout measure | 0 errors | median diff 0.37%
+700 snippets | 443 within 1% of Chrome (strict) | 650 within 1% on the layout measure | 0 errors | median diff 0.35%
 ```
 
 | snippets for | count | strict, within 1% | layout, within 1% |
 |---|---|---|---|
-| slim tier areas | 314 | 290 | 303 |
-| inline layout in the default mode | 100 | 11 | 98 |
-| full tier areas | 240 | 109 | 211 |
+| slim tier areas | 314 | 291 | 304 |
+| inline layout in the default mode | 100 | 12 | 98 |
+| full tier areas | 251 | 120 | 223 |
 | max tier areas | 35 | 20 | 25 |
 
 The inline and full-tier snippets are text-heavy (badges and buttons in sentences, articles around floats, multi-column
