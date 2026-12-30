@@ -216,6 +216,8 @@ fn shape_pos(eng: &mut TextEngine, text: &str, run: &RunStyle) -> Vec<f32> {
 // ---------------------------------------------------------------------------------------------
 
 struct TextItem {
+    /// Place in the document among everything in the line, for painting. (The same goes for `IBox` and `AtomBox`.)
+    ord: usize,
     text: String,
     run: RunStyle,
     style: Rc<Style>,
@@ -223,6 +225,7 @@ struct TextItem {
 }
 
 struct IBox {
+    ord: usize,
     /// The inline box around this one.
     parent: Option<usize>,
     style: Rc<Style>,
@@ -265,6 +268,7 @@ impl IBox {
 
 /// An atomic inline of a line.
 struct AtomBox {
+    ord: usize,
     root: usize,
     va: VA,
     /// Its own line height (what a percentage of `vertical-align` refers to).
@@ -322,6 +326,8 @@ enum Piece {
 #[derive(Debug, Default)]
 struct Lay {
     pieces: Vec<Piece>,
+    /// Number of pieces up to the end of each line.
+    ends: Vec<usize>,
     width: f32,
     height: f32,
     first_base: Option<f32>,
@@ -496,6 +502,14 @@ struct Col {
     outs: Vec<(usize, usize)>,
     hoisted: Vec<NodeId>,
     ws: WsState,
+    ord: usize,
+}
+
+impl Col {
+    fn next(&mut self) -> usize {
+        self.ord += 1;
+        self.ord
+    }
 }
 
 fn px(l: Len) -> f32 {
@@ -726,7 +740,7 @@ fn rel_offset(s: &Style, w: Option<f32>, h: Option<f32>) -> (f32, f32) {
 /// Builds the inline formatting context of a run of inline content, or None if it makes no line. Out-of-flow elements
 /// whose containing block is not part of the line are left in `Builder::hoisted` for the caller.
 pub(super) fn make_ifc<'a, H: Lines<'a>>(h: &mut H, parent: &Rc<Style>, ids: &[NodeId]) -> Option<usize> {
-    let mut col = Col { items: vec![], atoms: vec![], boxes: vec![], atomics: vec![], outs: vec![], hoisted: vec![], ws: WsState { prev_space: true } };
+    let mut col = Col { items: vec![], atoms: vec![], boxes: vec![], atomics: vec![], outs: vec![], hoisted: vec![], ws: WsState { prev_space: true }, ord: 0 };
     #[cfg(feature = "text-extra")]
     if let Some(m) = parent.tx2.as_deref().and_then(|t| t.marker.clone()).filter(|m| m.inside && m.kind != "none") {
         // text-extra: list-style-position: inside, the marker is an inline run before the content
@@ -734,7 +748,7 @@ pub(super) fn make_ifc<'a, H: Lines<'a>>(h: &mut H, parent: &Rc<Style>, ids: &[N
         let run = h.b().run_style(parent, false);
         let pos = shape_pos(h.b().eng, &s, &run);
         let whole = AtomKind::Text { item: col.items.len(), s: 0, e: s.len(), sp_e: s.len() };
-        col.items.push(TextItem { text: s, run, style: parent.clone(), pos });
+        col.items.push(TextItem { ord: 0, text: s, run, style: parent.clone(), pos });
         col.atoms.push(Atom::new(whole, 0.0, None));
         col.ws.prev_space = true;
     }
@@ -764,7 +778,7 @@ pub(super) fn make_ifc<'a, H: Lines<'a>>(h: &mut H, parent: &Rc<Style>, ids: &[N
         let run = b.run_style(parent, false);
         let pos = shape_pos(b.eng, "\u{2026}", &run);
         fit.dots = Some(col.items.len());
-        col.items.push(TextItem { text: "\u{2026}".into(), run, style: parent.clone(), pos });
+        col.items.push(TextItem { ord: usize::MAX, text: "\u{2026}".into(), run, style: parent.clone(), pos });
     }
     let strut = metrics_of(b.eng, parent);
     // Without an explicit alignment a right-to-left paragraph starts at the right.
@@ -823,7 +837,8 @@ fn collect<'a, H: Lines<'a>>(h: &mut H, ids: &[NodeId], owner: Option<usize>, os
                 }
                 col.atoms.push(Atom::new(AtomKind::Atomic(col.atomics.len()), 0.0, owner));
                 let lh = metrics_of(h.b().eng, &style).lh;
-                col.atomics.push(AtomBox { root, va: style.valign, lh, owner });
+                let ord = col.next();
+                col.atomics.push(AtomBox { ord, root, va: style.valign, lh, owner });
                 col.ws.prev_space = false;
             }
             Level::Inline => {
@@ -836,6 +851,7 @@ fn collect<'a, H: Lines<'a>>(h: &mut H, ids: &[NodeId], owner: Option<usize>, os
                 let (rx, ry) = rel_offset(&style, None, None);
                 let bw = style.border_width;
                 let mut ib = IBox {
+                    ord: col.next(),
                     parent: owner,
                     offset: (dx + rx, dy + ry),
                     ml: 0.0,
@@ -909,7 +925,8 @@ fn collect_text<'a, H: Lines<'a>>(h: &mut H, t: &str, owner: Option<usize>, ost:
     let run = h.b().run_style(ost, false);
     let pos = shape_pos(h.b().eng, &s, &run);
     let whole = AtomKind::Text { item: col.items.len(), s: 0, e: s.len(), sp_e: s.len() };
-    col.items.push(TextItem { text: s, run, style: ost.clone(), pos });
+    let ord = col.next();
+    col.items.push(TextItem { ord, text: s, run, style: ost.clone(), pos });
     col.atoms.push(Atom::new(whole, 0.0, owner));
 }
 
@@ -954,7 +971,7 @@ fn split_words(b: &mut Builder, outer: &Style, col: &mut Col) -> (Rc<str>, bool)
             col.atoms.push(Atom { brk, level: (level(from), level(from)), ..a });
             continue;
         };
-        let TextItem { text, pos, style, run } = &col.items[item];
+        let TextItem { text, pos, style, run, .. } = &col.items[item];
         let wsm = style.white_space;
         #[cfg(feature = "text-extra")]
         let word_sp = style.tx2.as_deref().map_or(0.0, |t| t.word_spacing); // text-extra: word-spacing
@@ -1719,6 +1736,7 @@ fn lay_lines(cx: &mut Cx, idx: usize, width: Option<f32>) -> Rc<Lay> {
             pieces.push(Piece::Atomic { k, x: ax + off, y: ay });
         }
         lay.pieces.extend(pieces);
+        lay.ends.push(lay.pieces.len());
         lay.width = lay.width.max(line_w);
         if !d.hollow {
             lay.first_base = lay.first_base.or(Some(base));
@@ -1743,16 +1761,16 @@ fn finalize_ifc(cx: &mut Cx, idx: usize) {
     let lay = lay_lines(cx, idx, Some(w));
     let mut d = cx.ifc.remove(&idx).expect("ifc");
     // merge adjacent text pieces
-    let mut merged: Vec<Piece> = vec![];
-    for p in lay.pieces.iter() {
-        if let (Some(Piece::Text { item: pi, s: ps, e: pe, x: px, base: pb, owner: po }), Piece::Text { item, s, e, x, base, owner }) = (merged.last_mut(), p) {
+    let mut merged: Vec<(usize, Piece)> = vec![]; // with the number of its line
+    for (k, p) in lay.pieces.iter().enumerate() {
+        if let (Some((_, Piece::Text { item: pi, s: ps, e: pe, x: px, base: pb, owner: po })), Piece::Text { item, s, e, x, base, owner }) = (merged.last_mut(), p) {
             let contiguous = ((*px + d.items[*pi].pos[*pe] - d.items[*pi].pos[*ps]) - *x).abs() < 0.05; // justified gaps break a run
             if *pi == *item && *pe == *s && *pb == *base && *po == *owner && contiguous {
                 *pe = *e;
                 continue;
             }
         }
-        merged.push(p.clone());
+        merged.push((lay.ends.partition_point(|&end| end <= k), p.clone()));
     }
     let within = |mut o: Option<usize>, b: usize| {
         while let Some(i) = o {
@@ -1765,6 +1783,7 @@ fn finalize_ifc(cx: &mut Cx, idx: usize) {
     };
     // The part of an inline box on one line.
     struct Part {
+        row: usize,
         bx: usize,
         /// Horizontal extent and baseline before any `position:relative` offset.
         line: (f32, f32, f32),
@@ -1781,8 +1800,8 @@ fn finalize_ifc(cx: &mut Cx, idx: usize) {
     let mut lengths: HashMap<usize, f32> = HashMap::new();
     let mut areas: HashMap<usize, [f32; 4]> = HashMap::new(); // padding boxes, for out-of-flow children
     let mut bounds: std::collections::BTreeMap<usize, [f32; 4]> = Default::default(); // of the boxes that are painted as a group
-    for p in merged.iter() {
-        let &Piece::Frag { bx, x0, x1, base, first, last } = p else { continue };
+    for (row, p) in merged.iter() {
+        let (row, &Piece::Frag { bx, x0, x1, base, first, last }) = (*row, p) else { continue };
         let ib = &d.boxes[bx];
         let mut bw = ib.style.border_width;
         if !first {
@@ -1800,10 +1819,9 @@ fn finalize_ifc(cx: &mut Cx, idx: usize) {
             bounds.entry(bx).and_modify(|a| *a = [a[0].min(area[0]), a[1].min(area[1]), a[2].max(area[2]), a[3].max(area[3])]).or_insert(area);
         }
         let length = lengths.entry(bx).or_default();
-        parts.push(Part { bx, line: (x0, x1, base), area, borders: bw, first, last, before: *length });
+        parts.push(Part { row, bx, line: (x0, x1, base), area, borders: bw, first, last, before: *length });
         *length += w;
     }
-    parts.sort_by_key(|p| p.bx); // outer boxes first
     // Everything inside a box with `opacity`, `filter` and the like, on all of its lines, goes into one box that has the effect.
     let mut groups: HashMap<usize, usize> = HashMap::new();
     let mut at: HashMap<usize, (f32, f32)> = HashMap::new(); // where boxes that hold others stand in the line box
@@ -1826,11 +1844,11 @@ fn finalize_ifc(cx: &mut Cx, idx: usize) {
             None => return None,
         }
     };
-    // Boxes in painting order, and the box each one goes into (none: the line box itself). All positions are relative to the
-    // line box until the end.
-    let mut placed: Vec<(usize, Option<usize>)> = vec![];
+    // Boxes with their place in painting order (line by line, and in a line as in the document) and the box each one goes
+    // into (none: the line box itself). All positions are relative to the line box until the end.
+    let mut placed: Vec<([usize; 3], usize, Option<usize>)> = vec![];
     let mut clipped: Vec<(usize, usize, (f32, f32, f32))> = vec![]; // `background-clip:text`: (inline box, box, extent and baseline)
-    for Part { bx, line, area: [x0, y0, x1, y1], borders, first, last, before } in parts {
+    for Part { row, bx, line, area: [x0, y0, x1, y1], borders, first, last, before } in parts {
         let s = &d.boxes[bx].style;
         let outlined = s.ext.as_ref().is_some_and(|e| e.outline_style != BorderStyle::None);
         if s.background_color.a <= 0.0 && s.bg_images.is_empty() && !s.border_width.iter().any(|&b| b > 0.0) && s.box_shadow.is_empty() && !outlined {
@@ -1868,16 +1886,15 @@ fn finalize_ifc(cx: &mut Cx, idx: usize) {
         let c = cx.b.piece(st, BoxKind::Container, "#inline");
         let b = &mut cx.b.boxes[c];
         (b.x, b.y, b.w, b.h, b.border) = (x0, y0, x1 - x0, y1 - y0, borders);
-        placed.push((c, home(Some(bx))));
+        placed.push(([row, d.boxes[bx].ord, 0], c, home(Some(bx))));
         if s.bg_ext.iter().any(|e| e.clip == crate::bgclip::BgBox::Text) {
             clipped.push((bx, c, line));
             at.insert(c, (x0, y0));
         }
     }
-    let mut atoms: Vec<(usize, Option<usize>)> = vec![];
     let mut outs: Vec<(usize, Option<usize>)> = vec![];
     let moved = |o: Option<usize>| o.map_or((0.0, 0.0), |o| d.boxes[o].offset);
-    for p in merged {
+    for (row, p) in merged {
         match p {
             Piece::Frag { .. } => {}
             Piece::Hyphen { item, x, base, owner } => {
@@ -1889,7 +1906,7 @@ fn finalize_ifc(cx: &mut Cx, idx: usize) {
                 let c = cx.b.piece(Style::inherit_from(&it.style), BoxKind::Text(block), "#text");
                 let b = &mut cx.b.boxes[c];
                 (b.x, b.y, b.w, b.h) = (x + dx, base.round() - bo + dy, w.ceil() + 2.0, h);
-                placed.push((c, home(owner)));
+                placed.push(([row, it.ord, usize::MAX], c, home(owner)));
             }
             Piece::Text { item, s, e, x, base, owner } => {
                 let it = &d.items[item];
@@ -1913,17 +1930,17 @@ fn finalize_ifc(cx: &mut Cx, idx: usize) {
                 // Text that a background is clipped to goes into that background.
                 let line = base + owner.map_or(0.0, |o| d.boxes[o].shift);
                 let behind = clipped.iter().rev().find(|(ib, _, (x0, x1, at))| (at - line).abs() < 0.01 && x >= x0 - 0.01 && x < *x1 && within(owner, *ib));
-                placed.push((c, behind.map(|f| f.1).or_else(|| home(owner))));
+                placed.push(([row, it.ord, s], c, behind.map(|f| f.1).or_else(|| home(owner))));
             }
             Piece::Atomic { k, x, y } => {
-                let AtomBox { root, owner, .. } = d.atomics[k];
+                let AtomBox { ord, root, owner, .. } = d.atomics[k];
                 atomic_finish(cx, root, Some(w));
                 let around = cx.detached.get(&root).and_then(|d| d.around);
                 let (dx, dy) = moved(owner);
                 let b = &mut cx.b.boxes[root];
                 let (rx, ry) = rel_offset(&b.style, Some(w), around);
                 (b.x, b.y) = (x + dx + rx, y + dy + ry);
-                atoms.push((root, home(owner)));
+                placed.push(([row, ord, 0], root, home(owner)));
             }
             Piece::Out { k, x, y } => {
                 let (stand_in, ib) = d.outs[k];
@@ -1935,13 +1952,12 @@ fn finalize_ifc(cx: &mut Cx, idx: usize) {
             }
         }
     }
-    placed.extend(atoms);
+    placed.sort_by_key(|p| p.0);
     let mut inner: Vec<(usize, usize)> = groups.iter().map(|(&bx, &c)| (bx, c)).collect();
     inner.sort_unstable();
-    placed.extend(inner.into_iter().map(|(bx, c)| (c, home(d.boxes[bx].parent))));
-    placed.extend(outs);
+    let inner = inner.into_iter().map(|(bx, c)| (c, home(d.boxes[bx].parent)));
     let mut kids = vec![];
-    for (c, into) in placed {
+    for (c, into) in placed.into_iter().map(|p| (p.1, p.2)).chain(inner).chain(outs) {
         let Some(p) = into else {
             kids.push(c);
             continue;

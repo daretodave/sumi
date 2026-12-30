@@ -796,9 +796,11 @@ impl<'a> Builder<'a> {
                 }
             }
             let ratio = decoded.as_ref().map(|d| d.w as f32 / d.h as f32).or(Some(1.0));
-            // Only use the intrinsic ratio when one of the dimensions is missing.
-            let ratio = if st.width != Len::Auto && st.height != Len::Auto { None } else { ratio };
-            return Some(self.make_box(Rc::new(st), BoxKind::Image(decoded), vec![], "img", ratio.or(Some(1.0)).filter(|_| true)));
+            // The intrinsic ratio counts when one of the dimensions is missing. So is a percentage while its box shrinks to fit.
+            let given = |l: Len| l != Len::Auto;
+            let limits = [st.min_width, st.max_width, st.min_height, st.max_height].into_iter().any(given);
+            let ratio = if given(st.width) && given(st.height) && (limits || !matches!(st.width, Len::Pct(_))) { Some(1.0) } else { ratio };
+            return Some(self.make_box(Rc::new(st), BoxKind::Image(decoded), vec![], "img", ratio));
         }
         if tag == "svg" {
             // svg: rendered by crate::svg (box sized from attrs/CSS/viewBox).

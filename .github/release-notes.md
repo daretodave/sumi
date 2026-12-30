@@ -44,6 +44,7 @@ In the default mode, plain text, flexbox and grid render byte for byte as in 0.2
 - An `<img>` or `<svg>` directly next to text stands beside it instead of above it.
 - A paragraph with a box in it has Chrome's line height in all of its lines, 20px instead of 19.36px for 16px Inter, so an image with automatic height can grow by a few pixels.
 - `padding`, `margin`, `border` and `vertical-align` on inline elements take effect, `<sub>` and `<sup>` leave the baseline, and an absolutely positioned child no longer splits the text around it.
+- A dot or badge with `position: absolute` inside an `inline-block` moves to the corner of the block around it, unless the `inline-block` has `position: relative`. The fill of a progress bar should be `display: block`: an `inline-block` stands on the baseline of its line.
 - A background, border or padding on a check box or radio button without `appearance: none` is not drawn (full tier).
 - `columns` on an `inline-block` or a table cell is ignored (full tier).
 - `layout()` reports line boxes: `#ifc`, with `#inline`, `#group` and `#text` inside.

@@ -312,3 +312,21 @@ both('align-items:baseline aligns the text, not the bottom edges', (t, m, render
     }
   }
 });
+
+both('what comes later in a line is painted on top', (t, m, render) => {
+  const png = render('<div><b style="display:inline-block;width:40px;height:20px;background:#ff0000"></b><span style="margin-left:-40px;background:#0000ff;padding:0 10px">x</span></div>');
+  t.assert.deepEqual([px(png, 4, 4), px(png, 36, 10)], [BLUE, RED]);
+  const text = render('<div style="font-size:30px"><b style="display:inline-block;width:60px;height:30px;background:#ffff00"></b><span style="margin-left:-60px">HHH</span></div>');
+  t.assert.ok(count(text, (r2, g, b) => r2 < 60 && g < 60 && b < 60) > 100, 'text over a box before it');
+});
+
+both('layout() lists the parts of a line in reading order', (t, m) => {
+  const order = find(box('<p>one <b style="display:inline-block">two</b> three <u style="padding:2px">four</u></p>', m), (n) => n.tag === '#text').map((n) => n.text.trim());
+  t.assert.deepEqual(order, ['one', 'two', 'three', 'four']);
+});
+
+both('a picture of percentage width keeps its proportions in a box that shrinks to fit', (t, m) => {
+  const src = `data:image/png;base64,${PNG.sync.write(Object.assign(new PNG({ width: 30, height: 20 }), { data: Buffer.alloc(2400, 255) })).toString('base64')}`;
+  const img = byTag(box(`<div><div style="display:inline-block"><img src="${src}" style="display:block;width:100%;height:150px"></div></div>`, m), 'img');
+  t.assert.deepEqual([img.width, img.height], [225, 150]);
+});
