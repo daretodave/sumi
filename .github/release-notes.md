@@ -1,3 +1,35 @@
+## Sumi 0.3.0
+
+**Inline layout works in the default mode.** Until now anything but plain text broke the line: `display: inline` was ignored on tags like `<p>`, and an `inline-block`, a badge or a check box always started a new row. Now they stand in the line of text, as in a browser:
+
+- `display: inline` on any tag; `inline-block`, `inline-flex`, `inline-grid` and (full tier) `inline-table`;
+- form controls and their `<label>` (full tier), so `<input type="checkbox"> Remember me` is one line;
+- padding, margins, borders, radius, gradients, opacity and `position: relative` on inline elements, split properly when they wrap;
+- `vertical-align`, `<sub>` and `<sup>`, gradient text on a `<span>`, `text-overflow`, `line-clamp`, `text-wrap: balance` and `text-align: justify` together with boxes in the line;
+- images inside a link (they used to disappear), blocks inside a `<span>`, positioned children inside inline text;
+- line breaks in the same places as Chrome, soft hyphens, and right-to-left text with boxes in it.
+
+Both modes now share one line engine, so `standards: true` gains all of this too.
+
+One thing to know: as in browsers, `width` and `height` do nothing on `display: inline`. For a box of a fixed size in a line of text use `inline-block`.
+
+**Fixed**
+
+- `filter`, `clip-path` and `mask` were applied again to every element inside the one that has them.
+- `-webkit-text-stroke`, decoration styles and font features now reach child elements.
+- Indentation in `<pre>` was lost in the default mode.
+- `standards: true` took exponential time on nested inline elements (22 nested `<b>` took 3 seconds), and a few thousand unclosed tags could crash the process. Nesting is now capped at 512 levels, like in Chrome.
+- Full tier: a crash with `columns` in a table cell and with a float beside a table; `vertical-align: middle` moved the text inside table cells and badges.
+
+**What looks different after upgrading**
+
+Plain text, flexbox and grid render byte for byte as in 0.2.2. These do not:
+
+- `inline-block`, `inline-flex`, `inline-grid` children and form controls are no longer stacked. If you relied on that, use `display: block` or put them in a flex column.
+- `padding`, `margin`, `border` and `vertical-align` on inline elements now take effect, `<sub>` and `<sup>` leave the baseline, and an absolutely positioned child no longer splits the text around it.
+- Everything listed under Fixed.
+
+---
 ## Sumi 0.2.2
 
 Fix: a rounded border whose sides differ in colour or width (the classic CSS spinner, `border-top-color` on a circle) was drawn with a square hole inside. Each side is now clipped to its full wedge, and the result matches Chrome pixel for pixel.
